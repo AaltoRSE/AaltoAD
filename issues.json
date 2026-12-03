@@ -18,12 +18,6 @@
     "refs": ["AaltoAD/preprocessing/", "preprocess.py", "main.py"]
   },
   {
-    "id": 7,
-    "title": "ipykernel not declared in project dependencies",
-    "description": "ipykernel was pip-installed into the AaltoAD env so VS Code can use it as a Jupyter kernel, but it is not in requirements.txt or pyproject.toml.",
-    "refs": ["requirements.txt", "pyproject.toml"]
-  },
-  {
     "id": 8,
     "title": "load_data reads global args for nettraffic options",
     "description": "The nettraffic branch of load_data uses args.port_entropy, args.bytes and args.temperature from the module-level args set in __main__, instead of function parameters. Calling load_data from anywhere else (imports, tests) raises NameError.",
@@ -62,8 +56,8 @@
   {
     "id": 20,
     "title": "nettraffic processes columns by hardcoded name",
-    "description": "_load_and_prepare still picks columns by name: the bytes column from a candidate list (bytes, length, len, ..., framelen) is converted to numeric with NaN -> 0, the temperature column (temperature or temp) to numeric, and temperature is set to NaN where a column named has_temp is false. Column names could be anything, and the dataspec features can use columns this does not touch (e.g. payload_len, n_msgs), which then rely on pandas' own type inference. Type handling (numeric conversion, fill, validity masks like has_temp) needs a place that does not depend on column names. Putting number types in the dataspec JSON seems like too much, but it has to be defined somewhere. Also: with has_temp present but no temperature column, the masking assigns to a column named None.",
-    "refs": ["AaltoAD/preprocessing/nettraffic.py:48", "AaltoAD/preprocessing/nettraffic.py:59", "AaltoAD/preprocessing/nettraffic.py:66"]
+    "description": "Current behavior: the dataspec is required (load_nettraffic reads dataspec['interval'] first, so without one it crashes with TypeError); only the dataspec's features are built, each naming its column, aggregation and group_by column. Before that, _load_and_prepare runs name-based conversions on every CSV regardless of the dataspec: the bytes column from a candidate list (bytes, length, len, ..., framelen) is converted to numeric with NaN -> 0, the temperature column (temperature or temp) to numeric, and temperature is set to NaN where a column named has_temp is false. These add no features; they only change the values seen by features using those columns (ELEC: framelen sums, temperature mean). Other aggregated columns keep pandas' inferred type; after embedded header rows are dropped they stay object dtype, so sum concatenates strings and mean fails. With has_temp present but no temperature column, the masking assigns to a column named None. Unreachable: the csv_path / data/sample_data.csv and DEFAULT_SEGMENTS fallback in load_nettraffic, which comes after the dataspec['interval'] read. Direction: type handling follows the dataspec, chosen from each feature's aggregation: count (and column 'any') needs no conversion; nunique and entropy treat values as categorical, no conversion; sum, mean, std, min, max and other numeric aggregations convert the column with pd.to_numeric(errors='coerce'). The NaN -> 0 fill is then unnecessary (pandas sum and mean skip NaN). Remove the name-based detection and the unreachable fallback. Open: has_temp masking cannot be derived from the aggregation. If the ELEC temperature is empty when has_temp is false, it becomes NaN anyway and the mask is redundant; if it is written as 0, the dataspec needs an option for it (e.g. a per-feature 'valid_if': 'has_temp').",
+    "refs": ["AaltoAD/preprocessing/nettraffic.py:57", "AaltoAD/preprocessing/nettraffic.py:68", "AaltoAD/preprocessing/nettraffic.py:75", "AaltoAD/preprocessing/nettraffic.py:266", "AaltoAD/preprocessing/nettraffic.py:275", "ELEC_dataspec.json"]
   },
   {
     "id": 21,
