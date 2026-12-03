@@ -4,24 +4,31 @@ version = "0.1.0"
 description = "Anomaly detection models and training code"
 authors = [
 ]
+requires-python = ">=3.12"
 dependencies = [
     "pandas",
     "tqdm",
     "matplotlib",
     "torch_geometric",
     "numpy",
+    "scipy",
     "SciencePlots",
     "scikit-learn",
     "openpyxl",
     "torch",
-    "scienceplots",
+    "jinja2",
 ]
-[project.optional-dependencies]
+
+[dependency-groups]
 dev = [
     "pytest",
     "black",
+    "ipykernel",
 ]
 
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
 
 [tool.setuptools]
 packages = ["AaltoAD"]
