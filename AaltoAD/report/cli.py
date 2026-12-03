@@ -21,10 +21,6 @@ METRIC_ALIASES = {
 # reached by dotted paths like "{method}_expanded.F1".
 EXPANDED_SUFFIX = "_expanded"
 
-# Whether one threshold per configuration is fit on the calibration data of all
-# datasets pooled together (--pool-baselines), instead of one per dataset.
-POOL_BASELINES = constants.POOL_BASELINES
-
 # Default threshold method the report quotes and scales by (--threshold-method
 # overrides). Table headers carry no method label, so every generated table and
 # plot in one report refers to one and the same method.

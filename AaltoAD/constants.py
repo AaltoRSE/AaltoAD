@@ -55,18 +55,6 @@ TABLE_COLUMNS = ("f1", "fpr", "latency")
 # columns the table is narrow enough to set two side by side.
 TABLE_BLOCKS = 2
 
-# Whether one threshold is fit on the calibration data of every dataset in a
-# report pooled together (--pool-baselines), or each dataset is thresholded on
-# its own baseline. Pooling assumes the baselines are alike; when one of them
-# is contaminated it sets the threshold for all the others.
-POOL_BASELINES = False
-
-# Whether one threshold is fit on the calibration data of every dataset in a
-# report pooled together (--pool-baselines), or each dataset is thresholded on
-# its own baseline. Pooling assumes the baselines are alike; when one of them
-# is contaminated it sets the threshold for all the others.
-POOL_BASELINES = False
-
 # Target false alarm rate for the conformal threshold (--conformal-q): at most
 # this fraction of the calibration scores sit above it. A reporting choice, not
 # a swept hyperparameter, so it is set here rather than read from a run.

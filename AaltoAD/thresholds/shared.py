@@ -122,10 +122,9 @@ SHARED_ONLY_BLOCKS = ("conformal", "conformal_expanded")
 def apply_blocks(results_by_dataset, blocks):
     """Store the shared blocks under ``result["shared"]`` and mark the result.
 
-    The local (per-dataset) pot/oracle blocks stay in place;
-    ``with_blocks(result, "shared")`` yields a view where the shared ones
-    replace them. `SHARED_ONLY_BLOCKS` are additionally written to the top
-    level, since they have no local counterpart.
+    The local (per-dataset) pot/oracle blocks stay in place.
+    `SHARED_ONLY_BLOCKS` are additionally written to the top level, since they
+    have no local counterpart.
     """
     for ds, r in results_by_dataset.items():
         r["shared"] = {
@@ -135,18 +134,3 @@ def apply_blocks(results_by_dataset, blocks):
         for name in SHARED_ONLY_BLOCKS:
             if name in blocks[ds]:
                 r[name] = blocks[ds][name]
-
-
-def with_blocks(result, key):
-    """Shallow copy of `result` with its four method blocks taken from ``result[key]``.
-
-    Returns ``None`` if `result` has no ``key`` entry.
-    """
-    alt = result.get(key)
-    if not isinstance(alt, dict):
-        return None
-    view = dict(result)
-    for name in METHOD_BLOCKS:
-        if name in alt:
-            view[name] = alt[name]
-    return view

@@ -12,34 +12,21 @@ def generate_report(args, results_folder="results"):
     `args` is the namespace parsed by `AaltoAD.parser`; `results_folder` is
     where the per-run result JSONs live.
 
-    `args.dataset` may be a single name, a comma-separated string, or a list of
-    names. With several datasets, one hyperparameter set per model is selected
-    by the best *sum* of `args.selection_metric` over all of them, and each dataset's
-    report shows that shared configuration with its local (per-dataset)
-    thresholds. POT and oracle thresholds are also fit jointly across the
-    datasets (fitted in `load_results.load_results`); those shared thresholds drive
-    the reports/combined/ summary (confusion counts pooled over the datasets)
-    and a second set of plots per dataset. Files are saved in
-    reports/{dataset}/. `args.plot_models` is how many models each
+    `args.dataset` is the name of one dataset; files are saved in
+    reports/{dataset}/. `args.plot_models` is how many models the
     prediction-error overlay shows; the models are the best `args.plot_models`
-    by `args.selection_metric` on that dataset — unless a hand-picked
-    ``reports/<dataset>/model-order.json`` exists (a JSON array of model names;
-    the combined report reads ``reports/combined/model-order.json``), in which
-    case the overlay shows exactly those models in that order, a name with no
-    results skipped with a warning; tables and orderings are unaffected by the
-    file (see `plot.plot_model_selection`). A multi-dataset run also writes the
-    cross-case overview tables to reports/overview_*.tex (see
-    `generate_overview_latex`).
+    by `args.selection_metric` — unless a hand-picked
+    ``reports/<dataset>/model-order.json`` exists (a JSON array of model
+    names), in which case the overlay shows exactly those models in that
+    order, a name with no results skipped with a warning; tables and orderings
+    are unaffected by the file (see `plot.plot_model_selection`).
 
     `args.threshold` names the threshold method every table quotes and every
     plot is scaled by (normalized with `cli.method_name`). `args.selection_metric` is a
     comma-separated list of metric names inside it (see `cli.metric_list`): it
-    selects each model's run — aggregated over the datasets, an F1 recomputed
-    from pooled counts rather than averaged. `args.model_order`, in the same
-    form, orders the models in every table and plot. `args.conformal_q` is
-    the false alarm rate the conformal threshold targets, `args.pool_baselines`
-    whether one threshold is fit across all the datasets' calibration data
-    instead of one per dataset, and `args.downsample`/`args.downsample_window`
+    selects each model's run. `args.model_order`, in the same form, orders the
+    models in every table and plot. `args.conformal_q` is the false alarm rate
+    the conformal threshold targets, and `args.downsample`/`args.downsample_window`
     decide how plotted series are reduced, `args.table_columns` which columns
     the LaTeX summary shows and `args.table_blocks` how many models it sets
     side by side.
@@ -50,82 +37,41 @@ def generate_report(args, results_folder="results"):
     threshold_method = cli.method_name(args.threshold)
     n_plot_models = args.plot_models
     conformal_q = args.conformal_q
-    pool_baselines = args.pool_baselines
     downsample_mode = args.downsample
     downsample_window = args.downsample_window
     table_columns = args.table_columns
     table_blocks = args.table_blocks
 
-    if isinstance(args.dataset, str):
-        datasets = [d for d in args.dataset.split(",") if d]
-    else:
-        datasets = list(args.dataset)
-
-    by_dataset = load_results.load_results(
-        datasets, results_folder, conformal_q, pool_baselines
-    )
-    if not by_dataset:
+    dataset = args.dataset
+    by_model = load_results.load_results(dataset, results_folder, conformal_q)
+    if not by_model:
         return
 
-    selected = metrics.select_shared_best(by_dataset, selection_metric, threshold_method)
-    # Each dataset's overlay picks its own best `n_plot_models` (plot_models=None),
-    # so a model that only wins on one case still shows up there — unless the
-    # dataset's model-order.json hand-picks the plotted models (see
-    # `plot.plot_model_selection`). The combined report is a single pooled
-    # ranking, so it gets the pooled top list, or its own hand-picked file.
-    for ds in by_dataset:
-        _generate_dataset_report(
-            ds,
-            selection_metric,
-            selected[ds],
-            plot_models=plot.plot_model_selection(ds, selected[ds]),
-            shared_plots=len(by_dataset) > 1,
-            n_plot_models=n_plot_models,
-            threshold_method=threshold_method,
-            model_order=model_order,
-            downsample_mode=downsample_mode,
-            downsample_window=downsample_window,
-            table_columns=table_columns,
-            table_blocks=table_blocks,
-        )
-        # Loss curves show every run of the dataset, not only the selected one.
-        loss_curves.generate_loss_curve_plots(
-            ds,
-            by_dataset[ds],
-            os.path.join("reports", ds, "loss_curves"),
-            selected=selected[ds],
-        )
-    if len(by_dataset) > 1:
-        tables.generate_overview_latex(
-            selected,
-            selection_metric,
-            "reports",
-            threshold_method=threshold_method,
-            model_order=model_order,
-        )
-        pooled = _pooled_by_model(selected)
-        plot_models = plot.plot_model_selection("combined", pooled)
-        if plot_models is None:
-            plot_models = _top_models(
-                pooled,
-                selection_metric,
-                n=n_plot_models,
-                threshold_method=threshold_method,
-                model_order=model_order,
-            )
-        _generate_dataset_report(
-            "combined",
-            selection_metric,
-            pooled,
-            plot_models=plot_models,
-            n_plot_models=n_plot_models,
-            threshold_method=threshold_method,
-            model_order=model_order,
-            downsample_mode=downsample_mode,
-            downsample_window=downsample_window,
-            table_columns=table_columns,
-            table_blocks=table_blocks,
-        )
+    selected = {
+        model: [metrics.best_result(results, selection_metric, threshold_method)]
+        for model, results in by_model.items()
+        if results
+    }
+    _generate_dataset_report(
+        dataset,
+        selection_metric,
+        selected,
+        plot_models=plot.plot_model_selection(dataset, selected),
+        n_plot_models=n_plot_models,
+        threshold_method=threshold_method,
+        model_order=model_order,
+        downsample_mode=downsample_mode,
+        downsample_window=downsample_window,
+        table_columns=table_columns,
+        table_blocks=table_blocks,
+    )
+    # Loss curves show every run of the dataset, not only the selected one.
+    loss_curves.generate_loss_curve_plots(
+        dataset,
+        by_model,
+        os.path.join("reports", dataset, "loss_curves"),
+        selected=selected,
+    )
 
 
 def _order_models(
@@ -172,26 +118,11 @@ def _top_models(
     return _order_models(by_model, selection_metric, threshold_method, model_order)[:n]
 
 
-def _pooled_by_model(selected):
-    """Pool each model's selected per-dataset results into one combined result, using the shared-threshold blocks."""
-    models = {m for by_model in selected.values() for m in by_model}
-    pooled = {}
-    for model in sorted(models):
-        combined = pooled.pooled_result(
-            [r for by_model in selected.values() for r in by_model.get(model, [])],
-            blocks_key="shared",
-        )
-        if combined:
-            pooled[model] = [combined]
-    return pooled
-
-
 def _generate_dataset_report(
     dataset,
     selection_metric,
     by_model,
     plot_models=None,
-    shared_plots=False,
     n_plot_models=plot.DEFAULT_PLOT_MODELS,
     threshold_method=cli.THRESHOLD_METHOD,
     model_order=None,
@@ -203,9 +134,7 @@ def _generate_dataset_report(
     """Write all report files for one dataset from its (pre-selected) results.
 
     `plot_models` fixes the models shown in the overlay plot (see
-    `plot.generate_prediction_error_plot`). With `shared_plots`, a second set of
-    plots scaled by the shared thresholds is written next to the local ones
-    (``prediction_errors_shared.png`` and ``plots_shared/``).
+    `plot.generate_prediction_error_plot`).
     """
     # Determine unlabeled flag: True when at least one result has a pot confusion
     # matrix AND all results that have one satisfy metrics.is_unlabeled.
@@ -289,29 +218,3 @@ def _generate_dataset_report(
     # The grid follows the metric order that picks the overlay's top models.
     grid_order = _order_models(by_model, selection_metric, threshold_method, model_order)
     plot.generate_model_grid(plots_dir, grid_order)
-    if shared_plots:
-        shared_plot_path = os.path.join(dataset_dir, "prediction_errors_shared.png")
-        plot.generate_prediction_error_plot(
-            dataset,
-            selection_metric,
-            by_model,
-            shared_plot_path,
-            models=plot_models,
-            blocks_key="shared",
-            n_models=n_plot_models,
-            threshold_method=threshold_method,
-            model_order=model_order,
-            downsample_mode=downsample_mode,
-            downsample_window=downsample_window,
-        )
-        plot.generate_model_plots(
-            dataset,
-            selection_metric,
-            by_model,
-            os.path.join(dataset_dir, "plots_shared"),
-            blocks_key="shared",
-            threshold_method=threshold_method,
-            downsample_mode=downsample_mode,
-            downsample_window=downsample_window,
-        )
-        plot.generate_model_grid(os.path.join(dataset_dir, "plots_shared"), grid_order)

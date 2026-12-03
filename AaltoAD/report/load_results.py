@@ -1,8 +1,7 @@
 """Loading of sweep result JSON files for the report pipeline.
 
-`load_results` reads every dataset's ``*_results.json`` files into the
-by-dataset/by-model mapping the report pipeline works on, and fits/attaches
-the threshold blocks.
+`load_results` reads one dataset's ``*_results.json`` files into the by-model
+mapping the report pipeline works on, and fits/attaches the threshold blocks.
 """
 
 import json
@@ -12,34 +11,23 @@ from glob import glob
 from tqdm import tqdm
 
 from AaltoAD import constants
-from AaltoAD.report import cli, metrics
+from AaltoAD.report import metrics
 from AaltoAD.thresholds import shared
 
 
-def load_results(
-    datasets,
-    results_folder="results",
-    conformal_q=constants.CONFORMAL_Q,
-    pool_baselines=cli.POOL_BASELINES,
-):
-    """Load the result JSONs of every dataset and attach the threshold blocks.
+def load_results(dataset, results_folder="results", conformal_q=constants.CONFORMAL_Q):
+    """Load the result JSONs of one dataset and attach the threshold blocks.
 
-    Returns ``{dataset: {model: [results]}}``; datasets without result files
-    are left out (with a message). The thresholds are fitted here because the
-    conformal threshold is defined by the calibration sample it is fitted on;
-    with `pool_baselines` the calibration of every dataset is pooled, by
-    default each dataset is fitted on its own baseline.
+    Returns ``{model: [results]}``, or ``{}`` (with a message) when the dataset
+    has no result files. The thresholds are fitted here because the conformal
+    threshold is defined by the calibration sample it is fitted on.
     """
-    by_dataset = {}
-    for dataset in datasets:
-        by_model = _load_dataset(dataset, results_folder)
-        if not by_model:
-            print(f'No results found for dataset "{dataset}" in {results_folder}/')
-            continue
-        by_dataset[dataset] = by_model
-    if by_dataset:
-        _apply_thresholds(by_dataset, conformal_q, pool_baselines)
-    return by_dataset
+    by_model = _load_dataset(dataset, results_folder)
+    if not by_model:
+        print(f'No results found for dataset "{dataset}" in {results_folder}/')
+        return {}
+    _fit_threshold_blocks({dataset: by_model}, conformal_q)
+    return by_model
 
 
 def _load_dataset(dataset, results_folder):
@@ -58,30 +46,6 @@ def _load_dataset(dataset, results_folder):
     return by_model
 
 
-def _apply_thresholds(
-    by_dataset,
-    conformal_q=constants.CONFORMAL_Q,
-    pool_baselines=cli.POOL_BASELINES,
-):
-    """Attach conformal/pot/oracle blocks to every result, in place.
-
-    Thresholds are shared across datasets only with `pool_baselines` (the
-    ``--pool-baselines`` CLI flag): one threshold per configuration is then
-    fit on the calibration data of every dataset pooled together — which
-    assumes the baselines are alike, and lets a contaminated one set the
-    threshold for all the rest. By default each dataset is fit on its own
-    baseline instead, by
-    running the same machinery once per dataset; the blocks still land where
-    the pooled ones would, so the combined report and the shared plots keep
-    working on separately fitted thresholds.
-    """
-    if not pool_baselines and len(by_dataset) > 1:
-        for dataset, by_model in by_dataset.items():
-            _fit_threshold_blocks({dataset: by_model}, conformal_q)
-        return
-    _fit_threshold_blocks(by_dataset, conformal_q)
-
-
 def _fit_threshold_blocks(by_dataset, conformal_q=constants.CONFORMAL_Q):
     """Fit and attach threshold blocks over the given datasets, pooling their calibration.
 
@@ -92,8 +56,7 @@ def _fit_threshold_blocks(by_dataset, conformal_q=constants.CONFORMAL_Q):
     blocks stay untouched and remain what per-dataset tables show, while the
     conformal blocks, which have no local counterpart, are written to the top
     level as well (see ``shared.apply_blocks``). POT uses each configuration's
-    swept ``q``; the conformal threshold uses `conformal_q`. With a single dataset the "pool" is that dataset's own calibration,
-    which is how `_apply_thresholds` fits separate baselines.
+    swept ``q``; the conformal threshold uses `conformal_q`.
     """
 
     datasets = list(by_dataset)

@@ -1,6 +1,6 @@
 """Metric lookup, formatting, and comparison for sweep results.
 
-Public API: hyperparameter_key, best_result, rank_key, select_shared_best,
+Public API: hyperparameter_key, best_result, rank_key,
 value, column_value, is_unlabeled, detected, detection_rate, format_metric,
 format_number, table_sort_metric. Underscore-prefixed helpers are internal.
 """
@@ -115,96 +115,6 @@ def _confusion_counts(result, method):
         except (TypeError, ValueError):
             return None
     return tuple(out)
-
-
-def _pooled_f1(results, method):
-    """F1 recomputed from confusion counts summed over `results`.
-
-    Returns None if any result lacks counts for `method`.
-    """
-    tp = fp = fn = 0.0
-    for r in results:
-        counts = _confusion_counts(r, method)
-        if counts is None:
-            return None
-        tp += counts[0]
-        fp += counts[1]
-        fn += counts[2]
-    denom = 2 * tp + fp + fn
-    return 0.0 if denom == 0 else 2 * tp / denom
-
-
-def select_shared_best(by_dataset, selection_metric, method=None):
-    """Select one hyperparameter set per model across all datasets.
-
-    For each model, group results by hyperparameter configuration (keeping the
-    best result per dataset within a configuration) and pick the configuration
-    with the best score over the listed datasets. Each term of `selection_metric` is
-    aggregated across the datasets: an F1 is recomputed from pooled confusion
-    counts, since averaging F1 values is not meaningful, and everything else is
-    averaged. Only configurations with a run in every dataset are eligible; if a
-    model has none, it falls back to the best score over the available runs and
-    warns.
-
-    Returns {dataset: {model: [result]}} with at most one result per model; an
-    empty list (with a warning) marks a dataset where the selected
-    configuration has no run.
-    """
-    method = method or cli.THRESHOLD_METHOD
-    selection_metric = cli.metric_list(selection_metric)
-    datasets = list(by_dataset)
-    per_model = {}  # model -> hp_key -> {dataset: result}
-    for ds, by_model in by_dataset.items():
-        for model, results in by_model.items():
-            for r in results:
-                slot = per_model.setdefault(model, {}).setdefault(hyperparameter_key(r), {})
-                if ds not in slot or rank_key(r, selection_metric, method) < rank_key(
-                    slot[ds], selection_metric, method
-                ):
-                    slot[ds] = r
-
-    selected = {ds: {} for ds in datasets}
-    for model, configs in per_model.items():
-        complete = {k: v for k, v in configs.items() if len(v) == len(datasets)}
-        pool = complete or configs
-        if not complete:
-            print(
-                f"Warning: {model}: no hyperparameter set has runs in all "
-                f"datasets; selecting by score over available runs."
-            )
-
-        def _score(key):
-            """Aggregate each metric term over the datasets, best first."""
-            results = list(pool[key].values())
-            score = []
-            for name in selection_metric:
-                if name == "F1":
-                    # An average of F1 values is not meaningful; recompute it
-                    # from the confusion counts pooled over the datasets.
-                    pooled = _pooled_f1(results, method)
-                    score.append(float("inf") if pooled is None else -pooled)
-                    continue
-                values = [_metric_value(r, _metric_path(name, method)) for r in results]
-                values = [v for v in values if v is not None]
-                if not values:
-                    score.append(float("inf"))
-                else:
-                    mean = sum(values) / len(values)
-                    score.append(mean if name in LOWER_IS_BETTER else -mean)
-            return tuple(score)
-
-        best_key = min(pool, key=_score)
-        for ds in datasets:
-            entry = configs[best_key].get(ds)
-            if entry is None:
-                print(
-                    f"Warning: {model}: selected hyperparameters have no run "
-                    f"for dataset {ds}."
-                )
-                selected[ds][model] = []
-            else:
-                selected[ds][model] = [entry]
-    return selected
 
 
 def best_result(results, selection_metric, method=None):

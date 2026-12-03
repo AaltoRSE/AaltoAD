@@ -14,7 +14,6 @@ import pandas as pd
 from AaltoAD import constants
 from AaltoAD.report import cli, metrics
 from AaltoAD.report.report_figures import downsample, style
-from AaltoAD.thresholds import shared
 
 # How many models the prediction-error overlay shows. Kept small so the overlay
 # stays readable; --plot-models overrides it.
@@ -155,7 +154,6 @@ def generate_prediction_error_plot(
     by_model,
     output_path,
     models=None,
-    blocks_key=None,
     n_models=DEFAULT_PLOT_MODELS,
     threshold_method=cli.THRESHOLD_METHOD,
     model_order=None,
@@ -165,10 +163,8 @@ def generate_prediction_error_plot(
     """Overlay each model's best-result prediction_error for a dataset.
 
     `models`, when given, fixes which models are plotted (and their order)
-    instead of the top `n_models` by `model_order`; the combined report of a
-    multi-dataset run passes its pooled ranking that way.
-    `blocks_key` (e.g. ``"shared"``) scales by the thresholds stored under that
-    key of each result instead of the local ones; models without it are skipped.
+    instead of the top `n_models` by `model_order`; a hand-picked
+    ``model-order.json`` is passed that way (see `plot_model_selection`).
 
     For each model, take its best result (by `selection_metric`), read the matching
     ``*_labels.csv``, and plot the ``prediction_error`` column scaled by that
@@ -201,19 +197,14 @@ def generate_prediction_error_plot(
         if "prediction_error" not in df.columns:
             continue
         # Scale by the report's threshold, so it maps to 1 for every model.
-        thr_source = shared.with_blocks(best, blocks_key) if blocks_key else best
-        threshold = (
-            _plot_threshold(thr_source, threshold_method) if thr_source else None
-        )
+        threshold = _plot_threshold(best, threshold_method)
         if not threshold:
             print(
                 f"No usable {threshold_method} threshold for {model}; skipping in plot."
             )
             continue
         series[model] = _by_timestamp(df, "prediction_error") / threshold
-        # Rank on the same blocks the series is scaled by, so a shared-threshold
-        # plot ranks by the shared metrics.
-        best_by_model[model] = thr_source
+        best_by_model[model] = best
         # Ground truth is shared across models for a dataset; each windowed
         # model misses some rows, so take the union over the models.
         if "ground_truth" in df.columns:
@@ -272,7 +263,6 @@ def generate_model_plots(
     selection_metric,
     by_model,
     output_dir,
-    blocks_key=None,
     threshold_method=cli.THRESHOLD_METHOD,
     downsample_mode=DOWNSAMPLE,
     downsample_window=None,
@@ -305,11 +295,8 @@ def generate_model_plots(
         if "prediction_error" not in df.columns:
             continue
 
-        thr_source = shared.with_blocks(best, blocks_key) if blocks_key else best
-        if thr_source is None:
-            continue
-        reference = _thresholds(thr_source)
-        threshold = _plot_threshold(thr_source, threshold_method)
+        reference = _thresholds(best)
+        threshold = _plot_threshold(best, threshold_method)
         if not threshold:
             print(f"No usable {threshold_method} threshold for {model}; skipping plot.")
             continue
@@ -355,9 +342,7 @@ def generate_model_plots(
             style.mark_calibration_end(ax)
         ax.set_xlabel("time step")
         ax.set_ylabel(f"prediction error / {threshold_method} threshold")
-        ax.set_title(
-            f"{model} — {dataset}" + (" (shared threshold)" if blocks_key else "")
-        )
+        ax.set_title(f"{model} — {dataset}")
         style.legend_below(ax)
         out_path = os.path.join(output_dir, f"{model}.png")
         style.save_png(fig, out_path)
@@ -424,11 +409,10 @@ def _read_model_order_file(path):
 def plot_model_selection(dataset, by_model):
     """Hand-picked models for `dataset`'s overlay plots, or None to rank as usual.
 
-    Reads ``reports/<dataset>/model-order.json`` (see `_read_model_order_file`);
-    the combined report reads ``reports/combined/model-order.json``. When the
-    file exists, the prediction-error overlays show exactly the models it
+    Reads ``reports/<dataset>/model-order.json`` (see `_read_model_order_file`).
+    When the file exists, the prediction-error overlays show exactly the models it
     names, in its order, instead of the top `n_plot_models` by ranking — and
-    nothing else changes: tables, orderings and the overview are untouched. A
+    nothing else changes: tables and orderings are untouched. A
     name with no results is skipped with a warning, so a typo is visible
     instead of silently thinning the plot. No file means the usual top-`n`
     selection.

@@ -10,7 +10,7 @@ import AaltoAD.constants
 import AaltoAD.pot as pot
 import AaltoAD.report.report as report
 from AaltoAD.metrics import common_metrics
-from AaltoAD.report import load_results, metrics
+from AaltoAD.report import load_results
 from AaltoAD.thresholds import conformal
 from AaltoAD.thresholds import oracle as oracle_mod
 from AaltoAD.thresholds import pot_fit
@@ -244,99 +244,25 @@ def test_shared_threshold_blocks_returns_none_when_csv_missing(tmp_path, monkeyp
 # 5. load_results.load_results — threshold application
 # ---------------------------------------------------------------------------
 
-def test_pooled_baselines_share_one_threshold_and_leave_incomplete_untouched(tmp_path, monkeypatch, synthetic_dataset):
-    monkeypatch.setattr(pot_fit, "SPOT", DummySPOT)
-
-    # POT_INIT resolves by prefix, so "synthetic_a"/"synthetic_b" match "synthetic".
-    ds_a_name, ds_b_name = "synthetic_a", "synthetic_b"
-    result_a, *_ = synthetic_dataset(ds_a_name, seed=1)
-    result_b, *_ = synthetic_dataset(ds_b_name, seed=2)
-
-    # A second configuration present only in ds_a (incomplete across datasets).
-    ds_a_dir = tmp_path / ds_a_name
-    only_a_path = ds_a_dir / "M_exp2.0_results.json"
-    with open(only_a_path, "w") as f:
-        json.dump({"model": "M", "applied_hyperparameters": {"q": 2.0}}, f)
-
-    by_dataset = load_results.load_results(
-        [ds_a_name, ds_b_name], results_folder=str(tmp_path), pool_baselines=True
-    )
-
-    r_a = by_dataset[ds_a_name]["M"]
-    r_b = by_dataset[ds_b_name]["M"]
-
-    complete_a = [r for r in r_a if r.get("applied_hyperparameters") == {}][0]
-    complete_b = [r for r in r_b if r.get("applied_hyperparameters") == {}][0]
-    incomplete_a = [r for r in r_a if r.get("applied_hyperparameters") == {"q": 2.0}][0]
-
-    assert complete_a.get("shared_threshold") is True
-    assert complete_b.get("shared_threshold") is True
-    assert complete_a["shared"]["pot"]["threshold"] == pytest.approx(complete_b["shared"]["pot"]["threshold"])
-    assert complete_a["shared"]["oracle"]["threshold"] == pytest.approx(complete_b["shared"]["oracle"]["threshold"])
-    # local blocks (from the results JSON) are not overwritten
-    assert "pot" not in complete_a or complete_a["pot"] is not complete_a["shared"]["pot"]
-
-    assert "shared_threshold" not in incomplete_a
-
-
-def test_separate_baselines_fit_each_dataset_on_its_own_calibration(tmp_path, monkeypatch, synthetic_dataset):
-    """The default: every dataset is thresholded on its own baseline."""
+def test_each_dataset_is_fit_on_its_own_calibration(tmp_path, monkeypatch, synthetic_dataset):
+    """Every dataset is thresholded on its own baseline."""
     monkeypatch.setattr(pot_fit, "SPOT", DummySPOT)
     ds_a_name, ds_b_name = "synthetic_a", "synthetic_b"
     synthetic_dataset(ds_a_name, seed=1)
     synthetic_dataset(ds_b_name, seed=2)
-    by_dataset = load_results.load_results(
-        [ds_a_name, ds_b_name], results_folder=str(tmp_path)
-    )
-
-    a = [r for r in by_dataset[ds_a_name]["M"] if r.get("applied_hyperparameters") == {}][0]
-    b = [r for r in by_dataset[ds_b_name]["M"] if r.get("applied_hyperparameters") == {}][0]
-    # Different calibration data, so different thresholds — unlike the pooled
-    # fit. (POT is not checked here: DummySPOT returns a fixed threshold.)
+    a = load_results.load_results(ds_a_name, results_folder=str(tmp_path))["M"][0]
+    b = load_results.load_results(ds_b_name, results_folder=str(tmp_path))["M"][0]
+    # Different calibration data, so different thresholds.
+    # (POT is not checked here: DummySPOT returns a fixed threshold.)
     assert a["conformal"]["threshold"] != pytest.approx(b["conformal"]["threshold"])
 
     # Each conformal threshold is the one its own calibration gives.
     from AaltoAD.thresholds.conformal import conformal_threshold
     import AaltoAD.constants as constants
-    for ds, r in ((ds_a_name, a), (ds_b_name, b)):
+    for r in (a, b):
         calib = pd.read_csv(r["_source_path"].replace("_results.json", "_calib_scores.csv"))
         expected = conformal_threshold(calib["prediction_error"].to_numpy(), constants.CONFORMAL_Q)
         assert r["conformal"]["threshold"] == pytest.approx(expected)
-
-
-def test_pool_baselines_fits_thresholds_over_all_result_files(tmp_path, monkeypatch, synthetic_dataset):
-    """pool_baselines=True: one POT/conformal/oracle threshold fitted over ALL
-    result files' pooled calibration and test series, shared by every dataset.
-
-    Metrics themselves stay per dataset, evaluated at the shared thresholds.
-    """
-    monkeypatch.setattr(pot_fit, "SPOT", DummySPOT)
-
-    scores, labels, calib = {}, {}, {}
-    for ds, seed in (("ds_a", 1), ("ds_b", 2)):
-        scores[ds], labels[ds], calib[ds] = synthetic_dataset(ds, seed)[1:]
-    by_dataset = load_results.load_results(
-        ["ds_a", "ds_b"], results_folder=str(tmp_path), pool_baselines=True
-    )
-
-    pooled_calib = np.concatenate([calib["ds_a"], calib["ds_b"]])
-    pooled_scores = np.concatenate([scores["ds_a"], scores["ds_b"]])
-    pooled_labels = np.concatenate([labels["ds_a"], labels["ds_b"]])
-    oracle_thr = oracle_mod.shared_oracle_threshold(
-        [pooled_scores], [pooled_labels], expand_segments=False
-    )
-
-    for ds in ("ds_a", "ds_b"):
-        result = by_dataset[ds]["M"][0]
-        # The POT threshold is DummySPOT's constant, so pooling shows in the
-        # conformal and oracle thresholds, which are fitted on pooled data.
-        assert result["shared"]["pot"]["threshold"] == pytest.approx(0.6)
-        assert result["conformal"]["threshold"] == pytest.approx(
-            conformal.conformal_threshold(
-                pooled_calib, AaltoAD.constants.CONFORMAL_Q
-            )
-        )
-        assert result["shared"]["oracle"]["threshold"] == pytest.approx(oracle_thr)
 
 
 # ---------------------------------------------------------------------------
@@ -371,9 +297,9 @@ def test_load_results_returns_metric_block_from_file_when_present(
     data[method] = block
     path.write_text(json.dumps(data))
 
-    by_dataset = load_results.load_results(["ds_a"], results_folder=str(tmp_path))
+    by_model = load_results.load_results("ds_a", results_folder=str(tmp_path))
 
-    assert by_dataset["ds_a"]["M"][0][method] == block
+    assert by_model["M"][0][method] == block
 
 
 @pytest.mark.parametrize(
@@ -406,8 +332,8 @@ def test_load_results_calculates_metric_block_when_missing(
     monkeypatch.setattr(pot_fit, "SPOT", DummySPOT)
     _, scores, labels, calib = synthetic_dataset("ds_a", seed=1)
 
-    by_dataset = load_results.load_results(["ds_a"], results_folder=str(tmp_path))
-    result = by_dataset["ds_a"]["M"][0]
+    by_model = load_results.load_results("ds_a", results_folder=str(tmp_path))
+    result = by_model["M"][0]
 
     expected_threshold = {
         "pot": 0.6,  # DummySPOT's constant extreme quantile
@@ -441,49 +367,6 @@ def test_apply_blocks_stores_shared_blocks_and_keeps_local():
     shared_mod.apply_blocks({"d": r}, blocks)
     assert r["pot"] == 1 and r["oracle"] == 2 and r["shared_threshold"] is True
     assert r["shared"] == {"pot": "p", "pot_expanded": "pe", "oracle": "o", "oracle_expanded": "oe"}
-
-
-def test_with_blocks_swaps_method_blocks_or_returns_none():
-    r = {"pot": 1, "oracle": 2, "calibration_loss": 0.5, "shared": {"pot": "p", "oracle": "o"}}
-    view = shared_mod.with_blocks(r, "shared")
-    assert view["pot"] == "p" and view["oracle"] == "o" and view["calibration_loss"] == 0.5
-    assert r["pot"] == 1
-    assert shared_mod.with_blocks({"pot": 1}, "shared") is None
-
-
-def test_pooled_result_sums_counts_and_recomputes_metrics():
-    from AaltoAD.thresholds.pooled import pooled_result
-    r1 = {"model": "M", "dataset": "a", "experiment_id": "1.0", "calibration_loss": 1.0, "eval_time": 2.0,
-          "shared_threshold": True, "applied_hyperparameters": {"q": 1},
-          "pot": {"TP": 5, "FP": 5, "FN": 0, "TN": 10, "threshold": 0.3, "P_latency": 2.0},
-          "oracle": {"TP": 5, "FP": 0, "FN": 5, "TN": 10, "threshold": 0.7, "P_latency": None}}
-    r2 = {"model": "M", "dataset": "b", "experiment_id": "1.0", "calibration_loss": 3.0, "eval_time": 4.0,
-          "shared_threshold": True, "applied_hyperparameters": {"q": 1},
-          "pot": {"TP": 5, "FP": 0, "FN": 5, "TN": 10, "threshold": 0.3, "P_latency": 4.0},
-          "oracle": {"TP": 10, "FP": 0, "FN": 0, "TN": 10, "threshold": 0.7, "P_latency": 1.0}}
-    out = pooled_result([r1, r2])
-    assert out["dataset"] == "combined" and out["datasets"] == ["a", "b"] and out["shared_threshold"]
-    assert out["calibration_loss"] == 2.0 and out["eval_time"] == 6.0
-    assert out["pot"]["TP"] == 10 and out["pot"]["FP"] == 5 and out["pot"]["FN"] == 5
-    assert out["pot"]["F1"] == pytest.approx(2 * 10 / (2 * 10 + 5 + 5))
-    assert out["pot"]["FPR"] == pytest.approx(5 / 25) and out["pot"]["threshold"] == 0.3
-    assert out["pot"]["P_latency"] == 3.0 and out["oracle"]["P_latency"] == 1.0
-    assert out["oracle"]["TP"] == 15 and out["oracle"]["threshold"] == 0.7
-    assert "pot_expanded" not in out
-    assert pooled_result([]) is None
-
-
-def test_pooled_result_uses_blocks_key_when_present():
-    from AaltoAD.thresholds.pooled import pooled_result
-    r1 = {"model": "M", "dataset": "a", "shared_threshold": True,
-          "pot": {"TP": 1, "FP": 0, "FN": 0, "TN": 0, "threshold": 0.1},
-          "shared": {"pot": {"TP": 7, "FP": 0, "FN": 0, "TN": 0, "threshold": 0.9}}}
-    r2 = {"model": "M", "dataset": "b", "shared_threshold": True,
-          "pot": {"TP": 1, "FP": 0, "FN": 0, "TN": 0, "threshold": 0.1},
-          "shared": {"pot": {"TP": 3, "FP": 0, "FN": 0, "TN": 0, "threshold": 0.9}}}
-    assert pooled_result([r1, r2])["pot"]["TP"] == 2
-    out = pooled_result([r1, r2], blocks_key="shared")
-    assert out["pot"]["TP"] == 10 and out["pot"]["threshold"] == 0.9
 
 
 # ---------------------------------------------------------------------------
@@ -527,24 +410,3 @@ def test_conformal_metrics_scores_above_the_threshold():
     # calc_point2point adds a small epsilon to keep its divisions finite.
     assert block["F1"] == pytest.approx(1.0, abs=1e-4)
     assert block["threshold"] == 1.0
-
-
-def test_select_shared_best_pools_f1_and_averages_other_metrics():
-
-    def result(hp, latency, tp, fp, fn, tn):
-        return {"applied_hyperparameters": {"n": hp},
-                "conformal": {"P_latency": latency, "F1": 0.0, "FPR": fp / (fp + tn),
-                              "TP": tp, "FP": fp, "FN": fn, "TN": tn}}
-
-    # Config 1 is the faster of the two on average (mean 7 against mean 9),
-    # though it is the slower one on dataset B.
-    by_dataset = {
-        "A": {"M": [result(1, 5, 5, 0, 5, 90), result(2, 9, 5, 0, 5, 90)]},
-        "B": {"M": [result(1, 9, 5, 0, 5, 90), result(2, 9, 5, 0, 5, 90)]},
-    }
-    chosen = metrics.select_shared_best(by_dataset, "latency", "conformal")
-    assert chosen["A"]["M"][0]["applied_hyperparameters"] == {"n": 1}
-
-    # By f1 the two configs tie on pooled counts, so the first stays.
-    chosen_f1 = metrics.select_shared_best(by_dataset, "F1", "conformal")
-    assert chosen_f1["A"]["M"][0]["applied_hyperparameters"] == {"n": 1}

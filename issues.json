@@ -118,5 +118,17 @@
     "title": "Decide where metrics are computed: main run or reporting",
     "description": "Reporting is the part that runs locally on a smaller system, but metrics are computed in both places: run_experiment computes POT, oracle and conformal metrics during the main run and writes them to the results JSON and benchmark CSV, and the report loads the results and fits the thresholds again (load_results._apply_thresholds, shared blocks next to the local pot/oracle blocks). Decide which side owns the metrics; one option is that the main run only saves scores and losses and reporting computes all thresholds and metrics. Affects issue 27 (smoothing), issue 23 (threshold switches) and issue 18 (metric calculations), and issue 26 (splitting main.py).",
     "refs": ["AaltoAD/run_experiment.py", "AaltoAD/report/load_results.py", "AaltoAD/thresholds/shared.py"]
+  },
+  {
+    "id": 31,
+    "title": "Respect segment boundaries when smoothing prediction errors",
+    "description": "The rolling-mean smoothing (issue 27) treats the concatenated test set, and the calibration set, as one series, so the window runs across segment boundaries and mixes the end of one segment with the start of the next. Smoothing should restart in each segment. The segment lengths are in processed/<dataset>/test_lengths.npy, which may not exist on the reporting machine, and windowed models drop the first n_window rows of each segment, so the lengths in that file do not match the rows of *_labels.csv.",
+    "refs": ["AaltoAD/thresholds/shared.py", "AaltoAD/report/plot.py:109"]
+  },
+  {
+    "id": 32,
+    "title": "Rename *_labels.csv to describe its contents",
+    "description": "*_calib_scores.csv holds the prediction errors of the calibration set (its labels are always false, so they are not written). *_labels.csv holds the prediction errors of the test set together with the ground-truth labels, the timestamps and the run's pot_label and oracle predictions; the name only describes the labels. The report needs the test prediction errors and labels; the other columns are extra. Renaming touches the writer in run_experiment, thresholds/scores.py, report/plot.py and existing result files.",
+    "refs": ["AaltoAD/run_experiment.py:608", "AaltoAD/thresholds/scores.py", "AaltoAD/report/plot.py:198", "AaltoAD/report/plot.py:302"]
   }
 ]

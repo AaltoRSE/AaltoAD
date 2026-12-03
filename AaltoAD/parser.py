@@ -38,7 +38,7 @@ parser.add_argument(
     type=str,
     required=False,
     default="synthetic",
-    help="Dataset name (or 'ALL' for all datasets; with --report, a comma-separated list selects shared hyperparameters by summed metric and refits shared POT/oracle thresholds jointly across the datasets)",
+    help="Dataset name (or 'ALL' for all datasets)",
 )
 parser.add_argument(
     "-m",
@@ -128,15 +128,6 @@ parser.add_argument(
     "by it.",
 )
 parser.add_argument(
-    "--pool-baselines",
-    action="store_true",
-    default=constants.POOL_BASELINES,
-    help="Fit one threshold on the calibration data of every --dataset pooled together, "
-    "instead of thresholding each dataset on its own baseline (the default). Pooling "
-    "assumes the baselines are alike; a contaminated one then sets the threshold for "
-    "all the others.",
-)
-parser.add_argument(
     "--conformal-q",
     type=float,
     default=constants.CONFORMAL_Q,
@@ -186,9 +177,8 @@ parser.add_argument(
     help="Comma-separated metrics that order the models in every table and plot "
     f"(default: {','.join(constants.MODEL_ORDER)}), independent of --selection-metric. Same "
     "spelling rules as --selection-metric. Separately, a "
-    "hand-picked reports/<dataset>/model-order.json (a JSON array of model names; "
-    "reports/combined/model-order.json for the combined report) makes that "
-    "dataset's overlay plot show exactly those models in that order instead of the "
+    "hand-picked reports/<dataset>/model-order.json (a JSON array of model names) "
+    "makes the overlay plot show exactly those models in that order instead of the "
     "top ranked ones; tables and orderings are unaffected by the file.",
 )
 
