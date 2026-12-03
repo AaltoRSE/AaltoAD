@@ -72,13 +72,16 @@ POOL_BASELINES = False
 # a swept hyperparameter, so it is set here rather than read from a run.
 CONFORMAL_Q = 1e-3
 
-# The report's metric (--metric): metric names inside the threshold method's
-# block, most significant first. It selects each model's hyperparameters and
-# orders the models in every table and plot, unless --model-order gives the
-# ordering its own metric. Each name is ranked in its natural direction, so
-# this reads "fastest detection first, then fewest false positives, then best
-# F1 to break a tie".
-METRIC = ("P_latency", "FPR", "F1")
+# The report's selection metric (--selection-metric): metric names inside the threshold method's
+# block, most significant first. It selects each model's hyperparameters. Each
+# name is ranked in its natural direction, so this reads "fastest detection
+# first, then fewest false positives, then best F1 to break a tie".
+SELECTION_METRIC = ("P_latency", "FPR", "F1")
+
+# How the models are ordered in every table and plot (--model-order), same
+# spelling as SELECTION_METRIC. Independent of --selection-metric: changing how each model's
+# hyperparameters are picked does not change how the models are compared.
+MODEL_ORDER = ("P_latency", "FPR", "F1")
 
 # These will be initialized by main.py after parsing arguments
 level = None

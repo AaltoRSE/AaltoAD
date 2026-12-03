@@ -11,29 +11,30 @@ Original results were published in ["TranAD: Deep Transformer Networks for Anoma
 ![Alt text](results/main.PNG?raw=true "results")
 
 ## Installation
-This code needs Python-3.7 or higher.
+This code needs Python 3.12 or higher. Dependencies are managed with [uv](https://docs.astral.sh/uv/):
 ```bash
-pip3 install torch==1.8.1+cpu torchvision==0.9.1+cpu torchaudio===0.8.1 -f https://download.pytorch.org/whl/torch_stable.html
-pip3 install -r requirements.txt
+uv sync
 ```
+Run commands in the environment with `uv run`, e.g. `uv run python main.py ...` or `uv run pytest`.
 
 ## Dataset Preprocessing
-Preprocess all datasets using the command
+Preprocess a dataset using the command
 ```bash
-python3 preprocess.py SMAP MSL SWaT WADI SMD MSDS UCR MBA NAB
+python3 preprocess.py <dataset>
 ```
-Distribution rights to some datasets may not be available. Check the readme files in the `./data/` folder for more details. If you want to ignore a dataset, remove it from the above command to ensure that the preprocessing does not fail.
+where `<dataset>` is one of 'synthetic', 'SMD', 'SWaT', 'SMAP', 'MSL', 'WADI', 'MSDS', 'UCR', 'MBA', 'NAB', 'SWaT_physical', 'SWaT_netflow', 'SWaT_payload_netflow', a name starting with 'TOL', or 'nettraffic'. Run it once per dataset. See `python3 preprocess.py --help` for the CSV options of TOL and nettraffic.
+Distribution rights to some datasets may not be available. Check the readme files in the `./data/` folder for more details.
 
 ## Result Reproduction
 To run a model on a dataset, run the following command:
 ```bash
 python3 main.py --model <model> --dataset <dataset> --retrain
 ```
-where `<model>` can be any of 'TranAD', 'GDN', 'MAD_GAN', 'MTAD_GAT', 'MSCRED', 'USAD', 'OmniAnomaly', 'LSTM_AD', and dataset can be one of 'SMAP', 'MSL', 'SWaT', 'WADI', 'SMD', 'MSDS', 'MBA', 'UCR' and 'NAB. To train with 20% data, use the following command 
+where `<model>` can be any of 'TranAD', 'GDN', 'MAD_GAN', 'MTAD_GAT', 'MSCRED', 'USAD', 'OmniAnomaly', 'LSTM_AD', 'LSTM_AE', 'LSTM_Univariate', 'CAE_M', 'DAGMM', 'STAGNN', and dataset is the name of a preprocessed dataset. See `python3 main.py --help` for running experiment files, sweeps and reports. To train with 20% data, use the following command 
 ```bash
 python3 main.py --model <model> --dataset <dataset> --retrain --less
 ```
-You can use the parameters in `src/params.json` to set values in `src/constants.py` for each file.
+Per-dataset and per-model constants are set in `AaltoAD/constants.py`.
 
 
 > Note: to reproduce exact results of baselines, use their original codebases (links given in our paper) as the ones implemented in this repository are *not* the ones used in the paper, which used the original versions. The versions provided here are for use of initial comparison and may not be identical to the original versions.

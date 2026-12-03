@@ -179,8 +179,10 @@ def test_run_experiment_basic(mock_git_hash, mock_ndcg, mock_hit_att, mock_pot_e
     train_data = torch.randn(100, 5).numpy()
     test_data = torch.randn(50, 5).numpy()
     labels = np.random.randint(0, 2, (50, 5))
+    # POT needs a calibration set; without one it does not run.
+    calib_data = torch.randn(100, 5).numpy()
 
-    mock_load_dataset.return_value = (train_data, test_data, labels, None)
+    mock_load_dataset.return_value = (train_data, test_data, labels, calib_data)
 
     # Mock convert_to_windows faithfully: the real function drops the first
     # n_window positions of each split (no padding), so 50 -> 40, 100 -> 90 rows.
@@ -189,12 +191,12 @@ def test_run_experiment_basic(mock_git_hash, mock_ndcg, mock_hit_att, mock_pot_e
     )
 
     # Mock eval_step to return loss and predictions
-    # Since test=True, no training calls, only testing and train loss.
-    # Shapes match the windowed data: 50-10=40 test rows, 100-10=90 train rows.
+    # Since test=True, no training calls, only testing, train loss and calib loss.
+    # Shapes match the windowed data: 50-10=40 test rows, 100-10=90 train and calib rows.
     mock_model.eval_step = Mock(side_effect=[
         (np.random.rand(40, 5), np.random.rand(40, 5)),   # test
         (np.random.rand(90, 5), np.random.rand(90, 5)),   # train loss
-        (np.random.rand(90, 5), np.random.rand(90, 5)),   # calib loss (unused: no calib set)
+        (np.random.rand(90, 5), np.random.rand(90, 5)),   # calib loss
     ])
 
     # Mock pot_eval to return result and predictions (per-feature loop + 2 final calls)
@@ -242,13 +244,15 @@ def test_run_experiment_withtrain_steping(mock_git_hash, mock_ndcg, mock_hit_att
     # run_experiment trims timestamps by n_window and calls reset_index, so return a Series
     mock_load_timestamps.return_value = pd.Series(np.arange(50))
 
-    mock_model = Mock(spec=['name', 'lr', 'n_window', 'train_step', 'eval', 'eval_step', 'epochs', 'weight_decay'])
+    mock_model = Mock(spec=['name', 'lr', 'n_window', 'train_step', 'train', 'eval', 'eval_step', 'epochs', 'weight_decay'])
     mock_model.name = 'USAD'
     mock_model.lr = 0.001
     mock_model.n_window = 10
     mock_model.epochs = 5
     mock_model.weight_decay = 1e-5
     mock_optimizer = Mock()
+    # The training loop reads the current learning rate from the optimizer each epoch.
+    mock_optimizer.param_groups = [{'lr': 0.001}]
     mock_scheduler = Mock()
 
     mock_load_model.return_value = (mock_model, mock_optimizer, mock_scheduler, -1, [], {'lr': 0.001}, 'default')
@@ -256,8 +260,10 @@ def test_run_experiment_withtrain_steping(mock_git_hash, mock_ndcg, mock_hit_att
     train_data = torch.randn(100, 5).numpy()
     test_data = torch.randn(50, 5).numpy()
     labels = np.random.randint(0, 2, (50, 5))
+    # POT needs a calibration set; without one it does not run.
+    calib_data = torch.randn(100, 5).numpy()
 
-    mock_load_dataset.return_value = (train_data, test_data, labels, None)
+    mock_load_dataset.return_value = (train_data, test_data, labels, calib_data)
 
     # Mock convert_to_windows faithfully: the real function drops the first
     # n_window positions of each split (no padding), so 50 -> 40, 100 -> 90 rows.
@@ -265,15 +271,14 @@ def test_run_experiment_withtrain_steping(mock_git_hash, mock_ndcg, mock_hit_att
         torch.from_numpy(data[model.n_window:]) if isinstance(data, np.ndarray) else data
     )
 
-    # Mock train_step for training (5 epochs) and eval_step for testing + train loss.
-    # eval_step shapes match the windowed data: 50-10=40 test, 100-10=90 train rows.
+    # Mock train_step for training (5 epochs). eval_step is called for the calib
+    # loss after every epoch and then for test, train and calib loss, so it
+    # returns arrays sized to the windowed segment it is given.
     training_returns = [(0.5 - i*0.1, 0.001 - i*0.0001) for i in range(5)]
     mock_model.train_step = Mock(side_effect=training_returns)
-    mock_model.eval_step = Mock(side_effect=[
-        (np.random.rand(40, 5), np.random.rand(40, 5)),   # test
-        (np.random.rand(90, 5), np.random.rand(90, 5)),   # train loss
-        (np.random.rand(90, 5), np.random.rand(90, 5)),   # calib loss (unused: no calib set)
-    ])
+    mock_model.eval_step = Mock(side_effect=lambda epoch, segment, *args: (
+        np.random.rand(len(segment), 5), np.random.rand(len(segment), 5)
+    ))
 
     mock_pot_result = {'precision': 0.88, 'recall': 0.92, 'ROC/AUC': 0.96, 'F1': 0.90}
     mock_pot_eval.return_value = (mock_pot_result, np.random.rand(40))
@@ -346,7 +351,9 @@ def test_run_experiment_with_experiment_index(mock_git_hash, mock_ndcg, mock_hit
     train_data = torch.randn(100, 5).numpy()
     test_data = torch.randn(50, 5).numpy()
     labels = np.random.randint(0, 2, (50, 5))
-    mock_load_dataset.return_value = (train_data, test_data, labels, None)
+    # POT needs a calibration set; without one it does not run.
+    calib_data = torch.randn(100, 5).numpy()
+    mock_load_dataset.return_value = (train_data, test_data, labels, calib_data)
 
     # Mock convert_to_windows faithfully: the real function drops the first
     # n_window positions of each split (no padding), so 50 -> 40, 100 -> 90 rows.
@@ -354,11 +361,11 @@ def test_run_experiment_with_experiment_index(mock_git_hash, mock_ndcg, mock_hit
         torch.from_numpy(data[model.n_window:]) if isinstance(data, np.ndarray) else data
     )
 
-    # eval_step shapes match the windowed data: 50-10=40 test, 100-10=90 train rows.
+    # eval_step shapes match the windowed data: 50-10=40 test, 100-10=90 train and calib rows.
     mock_model.eval_step = Mock(side_effect=[
-        (np.random.rand(40, 5), np.random.rand(40, 5)),
-        (np.random.rand(90, 5), np.random.rand(90, 5)),
-        (np.random.rand(90, 5), np.random.rand(90, 5)),
+        (np.random.rand(40, 5), np.random.rand(40, 5)),   # test
+        (np.random.rand(90, 5), np.random.rand(90, 5)),   # train loss
+        (np.random.rand(90, 5), np.random.rand(90, 5)),   # calib loss
     ])
 
     mock_pot_result = {'precision': 0.85, 'recall': 0.90, 'ROC/AUC': 0.95, 'F1': 0.87}

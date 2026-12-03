@@ -15,17 +15,19 @@ Examples:
   
   # Run experiment from file by index
   python main.py --experiment 5
-  python main.py --experiment 5 --experiment-file experiments_TOL.json
-  
+  python main.py --experiment 5 --experiment-file experiments_tol.json
+
   # List experiments and their sub-experiments
-  python main.py --experiment-file experiments_TOL.json --list
-  
+  python main.py --experiment-file experiments_tol.json --list
+
   # Check status of experiments
-  python main.py --experiment-file experiments_TOL.json --status
-  
+  python main.py --experiment-file experiments_tol.json --status
+
   # Array job mode (for SLURM/PBS array jobs)
   python main.py --array-index $SLURM_ARRAY_TASK_ID
-  sbatch --array=0-99 run_array.sh  # Runs 100 incomplete sub-experiments
+
+  # Worker mode: each array task claims and runs tasks until none remain
+  sbatch run_sweep.sh  # runs main.py --experiment-file experiments_nettraffic.json --worker
 	""",
 )
 
@@ -99,12 +101,12 @@ parser.add_argument(
     help="Generate tables of top results for each model and dataset",
 )
 parser.add_argument(
-    "--metric",
+    "--selection-metric",
     type=str,
-    default=",".join(constants.METRIC),
+    default=",".join(constants.SELECTION_METRIC),
     help="Comma-separated metrics inside the --threshold block, most significant first "
-    f"(default: {','.join(constants.METRIC)}). Selects each model's hyperparameters "
-    "and orders the models in every table and plot. Each is ranked in its natural "
+    f"(default: {','.join(constants.SELECTION_METRIC)}). Selects each model's hyperparameters; "
+    "the models themselves are ordered by --model-order. Each is ranked in its natural "
     "direction, so latency and fpr sort ascending and f1 descending; 'latency' is "
     "accepted for p_latency.",
 )
@@ -180,9 +182,10 @@ parser.add_argument(
 parser.add_argument(
     "--model-order",
     type=str,
-    default=None,
-    help="Comma-separated metrics that order the models, if they should be ordered by "
-    "something other than --metric. Same spelling rules as --metric. Separately, a "
+    default=",".join(constants.MODEL_ORDER),
+    help="Comma-separated metrics that order the models in every table and plot "
+    f"(default: {','.join(constants.MODEL_ORDER)}), independent of --selection-metric. Same "
+    "spelling rules as --selection-metric. Separately, a "
     "hand-picked reports/<dataset>/model-order.json (a JSON array of model names; "
     "reports/combined/model-order.json for the combined report) makes that "
     "dataset's overlay plot show exactly those models in that order instead of the "

@@ -115,7 +115,7 @@ def load_data(
 			dataspec=dataspec,
 		)
 	elif csv_groups:
-		raise Exception(f'CSV processing not implemented for dataset type {dataset}. Currently only TOL is supported.')
+		raise Exception(f'CSV processing not implemented for dataset type {dataset}. Only TOL and nettraffic take --csv.')
 	elif dataset == 'UCR':
 		AaltoAD.preprocessing.load_UCR(folder, data_folder=data_folder)
 	elif dataset == 'synthetic':
@@ -147,25 +147,27 @@ if __name__ == '__main__':
 	parser = argparse.ArgumentParser(
 		description='Preprocess datasets for anomaly detection',
 		epilog=(
-			"TOL examples:\n"
+			"CSV examples (TOL and nettraffic):\n"
 			"  Single CSV: --csv data.csv --segment train:300 calib:60 test:120 test-:240 test:120 valid:120\n"
 			"  Combined dataset (pooled baselines + multiple cases):\n"
 			"    --csv baseline_a.csv baseline_b.csv --segment train:300 calib:60\n"
 			"    --csv case_1.csv case_2.csv case_3.csv --segment test:120 test-:240 test:120\n"
 			"  Each --csv opens a new group; the following --segment(s) apply per-CSV in that group.\n"
-			"  Top-k IPs are computed once from all train segments across all groups."
+			"  nettraffic also needs --dataspec, e.g.: nettraffic --dataspec ELEC_dataspec.json --csv ...\n"
+			"  The top IPs (TOL: --top-k; nettraffic: the dataspec's group_by_count_limit) are\n"
+			"  computed once from all train segments across all groups."
 		),
 		formatter_class=argparse.RawDescriptionHelpFormatter,
 	)
-	parser.add_argument('dataset', help='Dataset type to preprocess (e.g. SMAP). Names starting with TOL are dispatched to the TOL loader.')
+	parser.add_argument('dataset', help='Dataset type to preprocess (e.g. SMAP). Names starting with TOL are dispatched to the TOL loader, nettraffic to the dataspec (nettraffic) loader.')
 	# TOL group flags: --csv and --segment are paired by occurrence order via _GroupBuilder.
 	parser.add_argument(
 		'--csv', nargs='+', action=_GroupBuilder, role='csv', dest='_csv',
-		help='[TOL] One or more CSV paths starting a new group. Subsequent --segment flag(s) apply per-CSV in this group.',
+		help='[TOL, nettraffic] One or more CSV paths starting a new group. Subsequent --segment flag(s) apply per-CSV in this group.',
 	)
 	parser.add_argument(
 		'--segment', nargs='+', type=parse_segment, action=_GroupBuilder, role='segment', dest='_segment',
-		help='[TOL] Segment spec(s) TYPE[-]:SECONDS for the current group. TYPE is train|calib|test|valid|skip; trailing "-" marks the segment as anomalous (e.g. test-:240). Use skip:N to discard N seconds (e.g. lead-in before an attack).',
+		help='[TOL, nettraffic] Segment spec(s) TYPE[-]:SECONDS for the current group. TYPE is train|calib|test|valid|skip; trailing "-" marks the segment as anomalous (e.g. test-:240). Use skip:N to discard N seconds (e.g. lead-in before an attack).',
 	)
 	parser.add_argument('--top-k', type=int, default=100, help='[TOL] Keep the top-k most frequent IPs from baseline; the rest collapse into a single Other bucket (default: 100)')
 	parser.add_argument(
@@ -177,7 +179,7 @@ if __name__ == '__main__':
 	)
 	parser.add_argument(
 		'--window', type=int, default=1,
-		help='[TOL] Aggregation window in seconds; each output row aggregates this many seconds (segment lengths must be divisible by it)',
+		help='[TOL] Aggregation window in seconds; each output row aggregates this many seconds (segment lengths must be divisible by it). nettraffic uses the dataspec\'s interval instead.',
 	)
 	parser.add_argument(
 		'--columns', nargs='+', type=parse_column_spec, default=None,
@@ -189,7 +191,7 @@ if __name__ == '__main__':
 	)
 	parser.add_argument(
 		'--dataspec', default=None,
-		help='[nettraffic] JSON file defining the preprocessing (interval, features), e.g. ELEC_dataspec.json.',
+		help='[nettraffic] JSON file defining the preprocessing (name, interval, group_by_count_limit, features), e.g. ELEC_dataspec.json. Its name, if given, is the output folder name.',
 	)
 	args = parser.parse_args()
 	csv_groups = getattr(args, 'csv_groups', None)

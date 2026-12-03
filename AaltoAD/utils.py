@@ -151,10 +151,19 @@ def convert_to_windows(data: torch.Tensor, model_obj) -> torch.Tensor:
                     when flat_window is True. The first n_window positions have no complete
                     history and are dropped (no padding), so callers must trim labels and
                     timestamps by n_window to stay aligned.
+
+    Raises:
+            ValueError: If `data` has no more rows than the window, so no window fits.
     """
     windows = []
     w_size = model_obj.n_window
     flatten = getattr(model_obj, "flat_window", False)
+    if len(data) <= w_size:
+        name = getattr(model_obj, "name", type(model_obj).__name__)
+        raise ValueError(
+            f"{name} needs segments longer than its window of {w_size} rows, "
+            f"but a segment has only {len(data)} rows"
+        )
     for i in range(w_size, len(data)):
         w = data[i - w_size : i]
         windows.append(w.reshape(-1) if flatten else w)

@@ -134,12 +134,12 @@ def _pooled_f1(results, method):
     return 0.0 if denom == 0 else 2 * tp / denom
 
 
-def select_shared_best(by_dataset, metric, method=None):
+def select_shared_best(by_dataset, selection_metric, method=None):
     """Select one hyperparameter set per model across all datasets.
 
     For each model, group results by hyperparameter configuration (keeping the
     best result per dataset within a configuration) and pick the configuration
-    with the best score over the listed datasets. Each term of `metric` is
+    with the best score over the listed datasets. Each term of `selection_metric` is
     aggregated across the datasets: an F1 is recomputed from pooled confusion
     counts, since averaging F1 values is not meaningful, and everything else is
     averaged. Only configurations with a run in every dataset are eligible; if a
@@ -151,15 +151,15 @@ def select_shared_best(by_dataset, metric, method=None):
     configuration has no run.
     """
     method = method or cli.THRESHOLD_METHOD
-    metric = cli.metric_list(metric)
+    selection_metric = cli.metric_list(selection_metric)
     datasets = list(by_dataset)
     per_model = {}  # model -> hp_key -> {dataset: result}
     for ds, by_model in by_dataset.items():
         for model, results in by_model.items():
             for r in results:
                 slot = per_model.setdefault(model, {}).setdefault(hyperparameter_key(r), {})
-                if ds not in slot or rank_key(r, metric, method) < rank_key(
-                    slot[ds], metric, method
+                if ds not in slot or rank_key(r, selection_metric, method) < rank_key(
+                    slot[ds], selection_metric, method
                 ):
                     slot[ds] = r
 
@@ -177,7 +177,7 @@ def select_shared_best(by_dataset, metric, method=None):
             """Aggregate each metric term over the datasets, best first."""
             results = list(pool[key].values())
             score = []
-            for name in metric:
+            for name in selection_metric:
                 if name == "F1":
                     # An average of F1 values is not meaningful; recompute it
                     # from the confusion counts pooled over the datasets.
@@ -207,8 +207,8 @@ def select_shared_best(by_dataset, metric, method=None):
     return selected
 
 
-def best_result(results, metric, method=None):
-    """Return the best of `results` by `metric`, read from the `method` block.
+def best_result(results, selection_metric, method=None):
+    """Return the best of `results` by `selection_metric`, read from the `method` block.
 
     Ranking is `rank_key`, so a multi-part metric such as ('P_latency', 'FPR',
     'F1') is resolved term by term. A result missing every term ranks last but
@@ -218,7 +218,7 @@ def best_result(results, metric, method=None):
     if not results:
         return None
     method = method or cli.THRESHOLD_METHOD
-    return min(results, key=lambda r: rank_key(r, metric, method))
+    return min(results, key=lambda r: rank_key(r, selection_metric, method))
 
 
 def format_number(value):
@@ -301,7 +301,7 @@ def column_value(result, path_or_fn):
     return value(result, path_or_fn)
 
 
-def table_sort_metric(metric):
+def table_sort_metric(selection_metric):
     """Fallback single metric for the unlabeled tables, which cannot rank by detections."""
-    metric = metric if isinstance(metric, str) else ",".join(metric)
-    return metric if "." in metric else SUMMARY_SORT_METRIC
+    selection_metric = selection_metric if isinstance(selection_metric, str) else ",".join(selection_metric)
+    return selection_metric if "." in selection_metric else SUMMARY_SORT_METRIC

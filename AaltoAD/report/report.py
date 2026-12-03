@@ -7,14 +7,14 @@ from AaltoAD.report import cli, load_results, loss_curves, metrics, plot, tables
 
 
 def generate_report(args, results_folder="results"):
-    """Generate HTML, PDF, CSV, and hyperparameter-markdown reports (--report mode).
+    """Generate HTML, PDF, CSV, LaTeX and hyperparameter-markdown reports (--report mode).
 
     `args` is the namespace parsed by `AaltoAD.parser`; `results_folder` is
     where the per-run result JSONs live.
 
     `args.dataset` may be a single name, a comma-separated string, or a list of
     names. With several datasets, one hyperparameter set per model is selected
-    by the best *sum* of `args.metric` over all of them, and each dataset's
+    by the best *sum* of `args.selection_metric` over all of them, and each dataset's
     report shows that shared configuration with its local (per-dataset)
     thresholds. POT and oracle thresholds are also fit jointly across the
     datasets (fitted in `load_results.load_results`); those shared thresholds drive
@@ -22,7 +22,7 @@ def generate_report(args, results_folder="results"):
     and a second set of plots per dataset. Files are saved in
     reports/{dataset}/. `args.plot_models` is how many models each
     prediction-error overlay shows; the models are the best `args.plot_models`
-    by `args.metric` on that dataset — unless a hand-picked
+    by `args.selection_metric` on that dataset — unless a hand-picked
     ``reports/<dataset>/model-order.json`` exists (a JSON array of model names;
     the combined report reads ``reports/combined/model-order.json``), in which
     case the overlay shows exactly those models in that order, a name with no
@@ -32,7 +32,7 @@ def generate_report(args, results_folder="results"):
     `generate_overview_latex`).
 
     `args.threshold` names the threshold method every table quotes and every
-    plot is scaled by (normalized with `cli.method_name`). `args.metric` is a
+    plot is scaled by (normalized with `cli.method_name`). `args.selection_metric` is a
     comma-separated list of metric names inside it (see `cli.metric_list`): it
     selects each model's run — aggregated over the datasets, an F1 recomputed
     from pooled counts rather than averaged — and orders the models everywhere,
@@ -44,11 +44,9 @@ def generate_report(args, results_folder="results"):
     the LaTeX summary shows and `args.table_blocks` how many models it sets
     side by side.
     """
-    # One metric does both jobs unless the caller separates them.
-    metric = cli.metric_list(args.metric)
-    model_order = (
-        metric if args.model_order is None else cli.metric_list(args.model_order)
-    )
+    # Picking each model's run and ordering the models are separate choices.
+    selection_metric = cli.metric_list(args.selection_metric)
+    model_order = cli.metric_list(args.model_order)
     threshold_method = cli.method_name(args.threshold)
     n_plot_models = args.plot_models
     conformal_q = args.conformal_q
@@ -69,7 +67,7 @@ def generate_report(args, results_folder="results"):
     if not by_dataset:
         return
 
-    selected = metrics.select_shared_best(by_dataset, metric, threshold_method)
+    selected = metrics.select_shared_best(by_dataset, selection_metric, threshold_method)
     # Each dataset's overlay picks its own best `n_plot_models` (plot_models=None),
     # so a model that only wins on one case still shows up there — unless the
     # dataset's model-order.json hand-picks the plotted models (see
@@ -78,7 +76,7 @@ def generate_report(args, results_folder="results"):
     for ds in by_dataset:
         _generate_dataset_report(
             ds,
-            metric,
+            selection_metric,
             selected[ds],
             plot_models=plot.plot_model_selection(ds, selected[ds]),
             shared_plots=len(by_dataset) > 1,
@@ -100,7 +98,7 @@ def generate_report(args, results_folder="results"):
     if len(by_dataset) > 1:
         tables.generate_overview_latex(
             selected,
-            metric,
+            selection_metric,
             "reports",
             threshold_method=threshold_method,
             model_order=model_order,
@@ -110,14 +108,14 @@ def generate_report(args, results_folder="results"):
         if plot_models is None:
             plot_models = _top_models(
                 pooled,
-                metric,
+                selection_metric,
                 n=n_plot_models,
                 threshold_method=threshold_method,
                 model_order=model_order,
             )
         _generate_dataset_report(
             "combined",
-            metric,
+            selection_metric,
             pooled,
             plot_models=plot_models,
             n_plot_models=n_plot_models,
@@ -131,20 +129,20 @@ def generate_report(args, results_folder="results"):
 
 
 def _order_models(
-    by_model, metric, threshold_method=cli.THRESHOLD_METHOD, model_order=None
+    by_model, selection_metric, threshold_method=cli.THRESHOLD_METHOD, model_order=None
 ):
     """Model names in the report's display order, best first.
 
-    `metric` selects each model's best run (its hyperparameters); the ranking
+    `selection_metric` selects each model's best run (its hyperparameters); the ranking
     across models reads `model_order` from the `threshold_method` block, or
-    `metric` itself when no separate ordering is given (see `metrics.rank_key`). Every
+    `selection_metric` itself when no separate ordering is given (see `metrics.rank_key`). Every
     table and plot in a report uses this one order.
     """
-    model_order = cli.metric_list(metric if model_order is None else model_order)
+    model_order = cli.metric_list(selection_metric if model_order is None else model_order)
     return sorted(
         by_model,
         key=lambda m: metrics.rank_key(
-            metrics.best_result(by_model[m], metric, threshold_method),
+            metrics.best_result(by_model[m], selection_metric, threshold_method),
             model_order,
             threshold_method,
         ),
@@ -152,26 +150,26 @@ def _order_models(
 
 
 def _order_rank(
-    by_model, metric, threshold_method=cli.THRESHOLD_METHOD, model_order=None
+    by_model, selection_metric, threshold_method=cli.THRESHOLD_METHOD, model_order=None
 ):
     """``{model: position}`` in the display order, for sorting already-built table rows."""
     return {
         m: i
         for i, m in enumerate(
-            _order_models(by_model, metric, threshold_method, model_order)
+            _order_models(by_model, selection_metric, threshold_method, model_order)
         )
     }
 
 
 def _top_models(
     by_model,
-    metric,
+    selection_metric,
     n=plot.DEFAULT_PLOT_MODELS,
     threshold_method=cli.THRESHOLD_METHOD,
     model_order=None,
 ):
     """Names of the `n` models a plot should show, in `_order_models` order."""
-    return _order_models(by_model, metric, threshold_method, model_order)[:n]
+    return _order_models(by_model, selection_metric, threshold_method, model_order)[:n]
 
 
 def _pooled_by_model(selected):
@@ -190,7 +188,7 @@ def _pooled_by_model(selected):
 
 def _generate_dataset_report(
     dataset,
-    metric,
+    selection_metric,
     by_model,
     plot_models=None,
     shared_plots=False,
@@ -237,28 +235,28 @@ def _generate_dataset_report(
     order = (
         None
         if unlabeled
-        else _order_rank(by_model, metric, threshold_method, model_order)
+        else _order_rank(by_model, selection_metric, threshold_method, model_order)
     )
 
     tables.generate_html(
-        dataset, metric, by_model, html_path, unlabeled=unlabeled, order=order
+        dataset, selection_metric, by_model, html_path, unlabeled=unlabeled, order=order
     )
     tables.generate_pdf(
-        dataset, metric, by_model, pdf_path, unlabeled=unlabeled, order=order
+        dataset, selection_metric, by_model, pdf_path, unlabeled=unlabeled, order=order
     )
     tables.generate_csv(
         dataset,
-        metric,
+        selection_metric,
         by_model,
         csv_path,
         unlabeled=unlabeled,
         order=order,
         threshold_method=threshold_method,
     )
-    tables.generate_hp_markdown(dataset, metric, by_model, hp_path, order=order)
+    tables.generate_hp_markdown(dataset, selection_metric, by_model, hp_path, order=order)
     tables.generate_latex(
         dataset,
-        metric,
+        selection_metric,
         by_model,
         tex_path,
         unlabeled=unlabeled,
@@ -269,7 +267,7 @@ def _generate_dataset_report(
     )
     plot.generate_prediction_error_plot(
         dataset,
-        metric,
+        selection_metric,
         by_model,
         plot_path,
         models=plot_models,
@@ -281,7 +279,7 @@ def _generate_dataset_report(
     )
     plot.generate_model_plots(
         dataset,
-        metric,
+        selection_metric,
         by_model,
         plots_dir,
         threshold_method=threshold_method,
@@ -289,13 +287,13 @@ def _generate_dataset_report(
         downsample_window=downsample_window,
     )
     # The grid follows the metric order that picks the overlay's top models.
-    grid_order = _order_models(by_model, metric, threshold_method, model_order)
+    grid_order = _order_models(by_model, selection_metric, threshold_method, model_order)
     plot.generate_model_grid(plots_dir, grid_order)
     if shared_plots:
         shared_plot_path = os.path.join(dataset_dir, "prediction_errors_shared.png")
         plot.generate_prediction_error_plot(
             dataset,
-            metric,
+            selection_metric,
             by_model,
             shared_plot_path,
             models=plot_models,
@@ -308,7 +306,7 @@ def _generate_dataset_report(
         )
         plot.generate_model_plots(
             dataset,
-            metric,
+            selection_metric,
             by_model,
             os.path.join(dataset_dir, "plots_shared"),
             blocks_key="shared",

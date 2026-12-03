@@ -1,4 +1,6 @@
-# Preprocessing for data with the following columns:
+# Preprocessing for event-row CSVs (one row per message or connection),
+# aggregated into features per time interval as defined by a dataspec JSON.
+# Example columns (ELEC data):
 # epoch_time,protocol,src_mac,dst_mac,src_ip,dst_ip,src_port,dst_port,framelen,has_temp,temperature
 
 import os
@@ -21,7 +23,14 @@ CUSTOM_AGGREGATIONS = {"entropy": traffic_csv.shannon_entropy}
 
 
 def _load_and_prepare(csv_path, interval=1, columns=None):
-    """Read CSV, detect needed columns, parse timestamps. Returns a     parsed-CSV record.
+    """Read a CSV and assign each row to an interval. Returns a parsed-CSV record.
+
+    Drops embedded header rows, renames mapped columns, finds the timestamp
+    column (see `traffic_csv.find_timestamp_column`) and replaces it with an
+    'interval' column: the timestamp in seconds integer-divided by `interval`.
+    A bytes column (bytes, length, ..., framelen) is converted to numbers with
+    NaN -> 0, a temperature column (temperature or temp) to numbers, and
+    temperature is set to NaN where a has_temp column is false.
 
     'columns' maps purpose -> CSV column name; each mapped column is renamed
     to its purpose before detection.
@@ -219,27 +228,17 @@ def load_nettraffic(
     anomalies=None,
     dataspec=None,
 ):
-    """Load and preprocess one or more CSV files containing network
-    traffic data and temperature readings.
+    """Load and preprocess one or more event-row CSV files, as defined by a dataspec.
 
-    The CSV file should contain individual records of network traffic,
-    each row representing a single message or connection. The row may
-    also contain a temperature reading.
+    Each CSV row is a single record, e.g. a network message or connection.
+    The files need a timestamp column (one of timestamp, time, ts, date,
+    datetime, or mapped with 'columns') and every column the dataspec's
+    features use as "column" or "group_by".
 
-    The files must have the following columns:
-    - epoch_time: Unix timestamp of the record
-    - src_ip: Source of the message
-    - dst_ip: Destination of the message
-
-    Optional columns may be used if present:
-     - protocol: Network protocol used (e.g., TCP, UDP)
-     - src_mac: Source MAC address
-     - dst_mac: Destination MAC address
-     - src_port: Source port number
-     - dst_port: Destination port number
-     - framelen: Length of the message in bytes
-     - has_temp: Boolean indicating if a temperature reading is present
-     - temperature: The temperature reading associated with the record
+    'csv_groups' is a list of (csv paths, segments); each segment is
+    (partition, anomalous, seconds) and the segments are applied to every CSV
+    of the group. Without 'csv_groups', 'csv_path' and 'segments' give a
+    single group (defaults: data_folder/sample_data.csv and DEFAULT_SEGMENTS).
 
     'columns' maps purpose -> CSV column name (e.g. {"timestamp": "epoch_time"});
     each mapped column is renamed to its purpose after loading. A mapped column
@@ -250,11 +249,19 @@ def load_nettraffic(
     anomalous.
 
     'dataspec' is the preprocessing definition loaded from the --dataspec JSON
-    file (e.g. ELEC_dataspec.json), as a dict; None when not given. Its
-    "interval" sets the aggregation interval in seconds. Feature names must be
+    file (e.g. ELEC_dataspec.json), as a dict; it is required. Its "interval"
+    sets the aggregation interval in seconds; segment lengths and anomalies
+    must be divisible by it. Each feature aggregates its "column" with its
+    "aggregation" (a pandas aggregation name or "entropy") per interval and per
+    value of its "group_by" column. The group_by values are reduced to the top
+    "group_by_count_limit" values over the train segments, plus "other".
+    Output columns are named '{value}_{feature name}'; feature names must be
     unique.
 
-    Data is aggregated into time intervals specified by interval (in seconds). The features are counts of unique src/dst IPs for each top_K IP address, port entropy and mean temperature.
+    Writes train, calib, test, valid, labels and valid_labels .npy files and
+    a {partition}_lengths.npy file with the row count of each segment to
+    'folder'. Data is normalized with the train min and max; columns constant
+    in train are zeroed in every partition.
     """
     interval = dataspec["interval"]
     names = [feature["name"] for feature in dataspec["features"]]
@@ -272,7 +279,7 @@ def load_nettraffic(
     if not csv_groups:
         raise ValueError("At least one csv_paths and segments must be provided")
 
-    # Calidate each group's segments.
+    # Validate each group's segments.
     for paths, segs in csv_groups:
         if not paths:
             raise ValueError("Each group must have at least one csv path")

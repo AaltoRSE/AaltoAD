@@ -59,7 +59,7 @@ def _split_cli_list(value):
 
 
 def metric_list(metric):
-    """Normalize a `--metric` argument into a tuple of bare metric names.
+    """Normalize a `--selection-metric` or `--model-order` argument into a tuple of bare metric names.
 
     Accepts a comma-separated string, a sequence, or a single name, and takes
     the metric out of a dotted path, so 'latency,fpr,f1', ('P_latency', 'FPR',

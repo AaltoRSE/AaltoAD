@@ -151,7 +151,7 @@ def _clip_for_plot(values):
 
 def generate_prediction_error_plot(
     dataset,
-    metric,
+    selection_metric,
     by_model,
     output_path,
     models=None,
@@ -170,7 +170,7 @@ def generate_prediction_error_plot(
     `blocks_key` (e.g. ``"shared"``) scales by the thresholds stored under that
     key of each result instead of the local ones; models without it are skipped.
 
-    For each model, take its best result (by `metric`), read the matching
+    For each model, take its best result (by `selection_metric`), read the matching
     ``*_labels.csv``, and plot the ``prediction_error`` column scaled by that
     model's `threshold_method` threshold, so the threshold is 1 for every
     model. Series are aligned on the CSV's ``timestamp`` column, since windowed
@@ -180,12 +180,12 @@ def generate_prediction_error_plot(
     series are downsampled to every 10th time step before plotting. The
     figure is saved as a PNG at ``output_path``.
     """
-    model_order = cli.metric_list(metric if model_order is None else model_order)
+    model_order = cli.metric_list(selection_metric if model_order is None else model_order)
     series = {}
     ground_truth = None
     best_by_model = {}
     for model, results in by_model.items():
-        best = metrics.best_result(results, metric)
+        best = metrics.best_result(results, selection_metric)
         if not best:
             continue
         src = best.get("_source_path")
@@ -269,7 +269,7 @@ def generate_prediction_error_plot(
 
 def generate_model_plots(
     dataset,
-    metric,
+    selection_metric,
     by_model,
     output_dir,
     blocks_key=None,
@@ -279,7 +279,7 @@ def generate_model_plots(
 ):
     """Plot the best result per model as prediction error vs. threshold.
 
-    For each model, take its best result (by `metric`), read the matching
+    For each model, take its best result (by `selection_metric`), read the matching
     ``*_labels.csv``, and plot the ``prediction_error`` series (downsampled
     to every 10th time step) against the POT and oracle thresholds (scaled
     by the metric's own threshold) with ground-truth anomaly regions shaded.
@@ -288,7 +288,7 @@ def generate_model_plots(
     """
     os.makedirs(output_dir, exist_ok=True)
     for model, results in by_model.items():
-        best = metrics.best_result(results, metric)
+        best = metrics.best_result(results, selection_metric)
         if not best:
             continue
         src = best.get("_source_path")
