@@ -35,8 +35,8 @@ def generate_report(args, results_folder="results"):
     plot is scaled by (normalized with `cli.method_name`). `args.selection_metric` is a
     comma-separated list of metric names inside it (see `cli.metric_list`): it
     selects each model's run — aggregated over the datasets, an F1 recomputed
-    from pooled counts rather than averaged — and orders the models everywhere,
-    unless `args.model_order` gives a separate ordering. `args.conformal_q` is
+    from pooled counts rather than averaged. `args.model_order`, in the same
+    form, orders the models in every table and plot. `args.conformal_q` is
     the false alarm rate the conformal threshold targets, `args.pool_baselines`
     whether one threshold is fit across all the datasets' calibration data
     instead of one per dataset, and `args.downsample`/`args.downsample_window`
@@ -134,9 +134,9 @@ def _order_models(
     """Model names in the report's display order, best first.
 
     `selection_metric` selects each model's best run (its hyperparameters); the ranking
-    across models reads `model_order` from the `threshold_method` block, or
-    `selection_metric` itself when no separate ordering is given (see `metrics.rank_key`). Every
-    table and plot in a report uses this one order.
+    across models reads `model_order` from the `threshold_method` block, falling
+    back to `selection_metric` when `model_order` is None (see `metrics.rank_key`).
+    Every table and plot in a report uses this one order.
     """
     model_order = cli.metric_list(selection_metric if model_order is None else model_order)
     return sorted(
