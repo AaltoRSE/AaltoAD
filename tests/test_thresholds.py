@@ -241,30 +241,7 @@ def test_shared_threshold_blocks_returns_none_when_csv_missing(tmp_path, monkeyp
 
 
 # ---------------------------------------------------------------------------
-# 5. Cache helpers
-# ---------------------------------------------------------------------------
-
-def test_cache_path_deterministic_independent_of_order(tmp_path):
-    p1 = shared_mod.cache_path(str(tmp_path), ["ds_b", "ds_a"])
-    p2 = shared_mod.cache_path(str(tmp_path), ["ds_a", "ds_b"])
-    assert p1 == p2
-
-
-def test_save_cache_then_load_cache_round_trips(tmp_path):
-    path = shared_mod.cache_path(str(tmp_path), ["ds_a", "ds_b"])
-    cache = {"M|{}": {"blocks": {"ds_a": {"pot": {"threshold": 0.5}}}, "sources": {"ds_a": [1.0, 2.0]}}}
-    shared_mod.save_cache(path, cache)
-    loaded = shared_mod.load_cache(path)
-    assert loaded == cache
-
-
-def test_load_cache_missing_path_returns_empty_dict(tmp_path):
-    missing = str(tmp_path / "nonexistent" / "cache.json")
-    assert shared_mod.load_cache(missing) == {}
-
-
-# ---------------------------------------------------------------------------
-# 6. load_results.load_results — threshold application
+# 5. load_results.load_results — threshold application
 # ---------------------------------------------------------------------------
 
 def test_pooled_baselines_share_one_threshold_and_leave_incomplete_untouched(tmp_path, monkeypatch, synthetic_dataset):
@@ -327,31 +304,6 @@ def test_separate_baselines_fit_each_dataset_on_its_own_calibration(tmp_path, mo
         assert r["conformal"]["threshold"] == pytest.approx(expected)
 
 
-def test_load_results_second_call_hits_cache(tmp_path, monkeypatch, synthetic_dataset):
-    from AaltoAD.thresholds import shared as shared_module
-
-    monkeypatch.setattr(pot_fit, "SPOT", DummySPOT)
-
-    ds_a_name, ds_b_name = "synthetic_a", "synthetic_b"
-    synthetic_dataset(ds_a_name, seed=1)
-    synthetic_dataset(ds_b_name, seed=2)
-
-    load_results.load_results([ds_a_name, ds_b_name], results_folder=str(tmp_path))
-
-    call_count = {"n": 0}
-    original = shared_module.shared_threshold_blocks
-
-    def counting_fit(*args, **kwargs):
-        call_count["n"] += 1
-        return original(*args, **kwargs)
-
-    monkeypatch.setattr(shared_module, "shared_threshold_blocks", counting_fit)
-
-    load_results.load_results([ds_a_name, ds_b_name], results_folder=str(tmp_path))
-
-    assert call_count["n"] == 0
-
-
 def test_pool_baselines_fits_thresholds_over_all_result_files(tmp_path, monkeypatch, synthetic_dataset):
     """pool_baselines=True: one POT/conformal/oracle threshold fitted over ALL
     result files' pooled calibration and test series, shared by every dataset.
@@ -388,7 +340,7 @@ def test_pool_baselines_fits_thresholds_over_all_result_files(tmp_path, monkeypa
 
 
 # ---------------------------------------------------------------------------
-# 7. Planned data flow: load_results returns metric blocks from the file when
+# 6. Planned data flow: load_results returns metric blocks from the file when
 #    present, and calculates missing ones from the prediction errors.
 # ---------------------------------------------------------------------------
 
@@ -483,31 +435,6 @@ def test_group_configurations_groups_by_model_and_key_and_picks_best():
     assert groups[("M", key(r3))] == {"d2": r3}
 
 
-def test_source_mtimes_reads_csv_mtimes_and_none_when_missing(tmp_path, synthetic_dataset):
-    result_a, *_ = synthetic_dataset("synthetic_a", seed=1)
-    sources = shared_mod.source_mtimes({"synthetic_a": result_a})
-    labels_path = result_a["_source_path"].replace("_results.json", "_labels.csv")
-    assert sources["synthetic_a"][0] == os.path.getmtime(labels_path)
-    assert shared_mod.source_mtimes({"x": {"_source_path": str(tmp_path / "nope_results.json")}}) is None
-    assert shared_mod.source_mtimes({"x": {}}) is None
-
-
-def test_shared_blocks_cached_fits_once_and_reuses_cache(tmp_path, monkeypatch, synthetic_dataset):
-    monkeypatch.setattr(pot_fit, "SPOT", DummySPOT)
-    result_a, *_ = synthetic_dataset("synthetic_a", seed=1)
-    result_b, *_ = synthetic_dataset("synthetic_b", seed=2)
-    members = {"synthetic_a": result_a, "synthetic_b": result_b}
-    calls = []
-    real = shared_mod.shared_threshold_blocks
-    monkeypatch.setattr(shared_mod, "shared_threshold_blocks",
-                        lambda *a, **k: calls.append(1) or real(*a, **k))
-    cache = {}
-    first = shared_mod.shared_blocks_cached(cache, "M", "{}", members, 1e-3, 0.98)
-    second = shared_mod.shared_blocks_cached(cache, "M", "{}", members, 1e-3, 0.98)
-    assert first == second and len(calls) == 1
-    assert shared_mod.cache_key("M", "{}") in cache
-
-
 def test_apply_blocks_stores_shared_blocks_and_keeps_local():
     r = {"pot": 1, "oracle": 2}
     blocks = {"d": {"pot": "p", "pot_expanded": "pe", "oracle": "o", "oracle_expanded": "oe"}}
@@ -560,7 +487,7 @@ def test_pooled_result_uses_blocks_key_when_present():
 
 
 # ---------------------------------------------------------------------------
-# 8. thresholds.conformal
+# 7. thresholds.conformal
 # ---------------------------------------------------------------------------
 
 

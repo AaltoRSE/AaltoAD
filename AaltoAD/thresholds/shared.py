@@ -1,17 +1,9 @@
-"""Fit POT/oracle thresholds shared across datasets for one configuration, with a JSON cache."""
-
-import json
-import os
+"""Fit POT/oracle thresholds shared across datasets for one configuration."""
 
 import numpy as np
 
 from AaltoAD.metrics import common_metrics
 from AaltoAD.thresholds import conformal, oracle, pot_fit, scores
-
-# Bumped whenever the contents of a blocks dict change, so cached entries
-# written by an older version are refitted instead of silently reused.
-BLOCKS_VERSION = 3
-
 
 def _to_jsonable(value):
     """Recursively convert numpy scalar/array values inside `value` to native Python types."""
@@ -88,33 +80,6 @@ def shared_threshold_blocks(results_by_dataset, q, level, conformal_q=None):
     return _to_jsonable(blocks)
 
 
-def cache_path(results_folder, datasets):
-    """Path to the shared-threshold cache JSON for this exact set of datasets."""
-    name = "+".join(sorted(datasets)) + ".json"
-    return os.path.join(results_folder, "_shared_thresholds", name)
-
-
-def load_cache(path):
-    """Load the shared-threshold cache dict from `path`; return {} if missing/unreadable."""
-    try:
-        with open(path) as f:
-            return json.load(f)
-    except (OSError, ValueError):
-        return {}
-
-
-def save_cache(path, cache):
-    """Write the shared-threshold cache dict to `path`, creating parent directories."""
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w") as f:
-        json.dump(cache, f)
-
-
-def cache_key(model, hp_key):
-    """Cache key identifying one model/hyperparameter-configuration entry."""
-    return f"{model}|{hp_key}"
-
-
 def group_configurations(by_dataset, hp_key, pick_best):
     """Group results by (model, hyperparameter key) across datasets.
 
@@ -135,62 +100,6 @@ def group_configurations(by_dataset, hp_key, pick_best):
                 )
                 groups.setdefault((model, key), {})[ds] = chosen
     return groups
-
-
-def source_mtimes(results_by_dataset):
-    """Modification times of the labels/calibration CSVs behind each result.
-
-    Returns ``{dataset: [labels_mtime, calib_mtime]}``, or ``None`` if any
-    result lacks a source path or either CSV is missing. Used to decide
-    whether a cached shared-threshold entry is still valid.
-    """
-    sources = {}
-    for ds, r in results_by_dataset.items():
-        src = r.get("_source_path")
-        if not src:
-            return None
-        paths = [
-            src.replace("_results.json", "_labels.csv"),
-            src.replace("_results.json", "_calib_scores.csv"),
-        ]
-        if not all(os.path.exists(p) for p in paths):
-            return None
-        sources[ds] = [os.path.getmtime(p) for p in paths]
-    return sources
-
-
-def shared_blocks_cached(
-    cache, model, hp_key, results_by_dataset, q, level, conformal_q=None
-):
-    """Return shared-threshold blocks for one configuration, fitting only on a cache miss.
-
-    A cache entry is reused when its recorded CSV modification times, block
-    version and `conformal_q` all match; otherwise ``shared_threshold_blocks``
-    is called and the result stored in `cache` (mutated in place). Returns the
-    blocks, or ``None`` if the source CSVs are missing or the fit could not be
-    done.
-    """
-    sources = source_mtimes(results_by_dataset)
-    if sources is None:
-        return None
-    key = cache_key(model, hp_key)
-    entry = cache.get(key)
-    if (
-        entry
-        and entry.get("sources") == sources
-        and entry.get("version") == BLOCKS_VERSION
-        and entry.get("conformal_q") == conformal_q
-    ):
-        return entry["blocks"]
-    blocks = shared_threshold_blocks(results_by_dataset, q, level, conformal_q)
-    if blocks is not None:
-        cache[key] = {
-            "blocks": blocks,
-            "sources": sources,
-            "version": BLOCKS_VERSION,
-            "conformal_q": conformal_q,
-        }
-    return blocks
 
 
 METHOD_BLOCKS = (

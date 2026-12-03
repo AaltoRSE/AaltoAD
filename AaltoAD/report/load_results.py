@@ -2,7 +2,7 @@
 
 `load_results` reads every dataset's ``*_results.json`` files into the
 by-dataset/by-model mapping the report pipeline works on, and fits/attaches
-the threshold blocks (cached by CSV modification times).
+the threshold blocks.
 """
 
 import json
@@ -38,7 +38,7 @@ def load_results(
             continue
         by_dataset[dataset] = by_model
     if by_dataset:
-        _apply_thresholds(by_dataset, results_folder, conformal_q, pool_baselines)
+        _apply_thresholds(by_dataset, conformal_q, pool_baselines)
     return by_dataset
 
 
@@ -60,7 +60,6 @@ def _load_dataset(dataset, results_folder):
 
 def _apply_thresholds(
     by_dataset,
-    results_folder,
     conformal_q=constants.CONFORMAL_Q,
     pool_baselines=cli.POOL_BASELINES,
 ):
@@ -78,14 +77,12 @@ def _apply_thresholds(
     """
     if not pool_baselines and len(by_dataset) > 1:
         for dataset, by_model in by_dataset.items():
-            _fit_threshold_blocks({dataset: by_model}, results_folder, conformal_q)
+            _fit_threshold_blocks({dataset: by_model}, conformal_q)
         return
-    _fit_threshold_blocks(by_dataset, results_folder, conformal_q)
+    _fit_threshold_blocks(by_dataset, conformal_q)
 
 
-def _fit_threshold_blocks(
-    by_dataset, results_folder, conformal_q=constants.CONFORMAL_Q
-):
+def _fit_threshold_blocks(by_dataset, conformal_q=constants.CONFORMAL_Q):
     """Fit and attach threshold blocks over the given datasets, pooling their calibration.
 
     Only configurations (model + hyperparameters) with a run in every dataset
@@ -95,9 +92,7 @@ def _fit_threshold_blocks(
     blocks stay untouched and remain what per-dataset tables show, while the
     conformal blocks, which have no local counterpart, are written to the top
     level as well (see ``shared.apply_blocks``). POT uses each configuration's
-    swept ``q``; the conformal threshold uses `conformal_q`. Fits are cached
-    under ``results_folder/_shared_thresholds/`` keyed by the CSV modification
-    times. With a single dataset the "pool" is that dataset's own calibration,
+    swept ``q``; the conformal threshold uses `conformal_q`. With a single dataset the "pool" is that dataset's own calibration,
     which is how `_apply_thresholds` fits separate baselines.
     """
 
@@ -112,14 +107,12 @@ def _fit_threshold_blocks(
         f"Fitting thresholds for {len(complete)} configurations on the calibration of {datasets}"
     )
 
-    cache_file = shared.cache_path(results_folder, datasets)
-    cache = shared.load_cache(cache_file)
     shared_count, skipped_count = {}, {}
     for (model, _), members in groups.items():
         if set(members) != set(datasets):
             skipped_count[model] = skipped_count.get(model, 0) + 1
 
-    for (model, hp_key), results_by_dataset in tqdm(
+    for (model, _), results_by_dataset in tqdm(
         complete.items(), desc="shared thresholds", unit="config"
     ):
         q = (
@@ -128,8 +121,8 @@ def _fit_threshold_blocks(
             .get("q", 1e-5)
         )
         constants.initialize(datasets[0], model)
-        blocks = shared.shared_blocks_cached(
-            cache, model, hp_key, results_by_dataset, q, constants.level, conformal_q
+        blocks = shared.shared_threshold_blocks(
+            results_by_dataset, q, constants.level, conformal_q
         )
         if blocks is None:
             skipped_count[model] = skipped_count.get(model, 0) + 1
@@ -137,7 +130,6 @@ def _fit_threshold_blocks(
         shared.apply_blocks(results_by_dataset, blocks)
         shared_count[model] = shared_count.get(model, 0) + 1
 
-    shared.save_cache(cache_file, cache)
     for model in sorted(set(shared_count) | set(skipped_count)):
         print(
             f"  {model}: {shared_count.get(model, 0)} configuration(s) shared, "
