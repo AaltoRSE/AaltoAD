@@ -1,15 +1,15 @@
 [
   {
     "id": 3,
-    "title": "Allow choosing the output folder / dataset name in preprocess.py",
-    "description": "Output always goes to processed/<dataset>; output_folder is not exposed on the CLI. Only names in the datasets list or starting with 'TOL' are accepted, so e.g. 'nettraffic_day1' is skipped even though load_data would dispatch it. Currently worked around by renaming the output folder by hand.",
-    "refs": ["preprocess.py:68", "preprocess.py:167", "preprocess.py:170"]
+    "title": "Allow choosing the output folder in preprocess.py",
+    "description": "The dataset name is now set by the dataspec's 'name' field, which overrides the dataset type as the output folder name, so outputs no longer need renaming by hand. Still open: output_folder is a load_data parameter but not exposed on the CLI, so the output root is always processed/; and the CLI still rejects dataset types not in the datasets list unless they start with 'TOL'. Part of the dataset parameter rework (issue 29).",
+    "refs": ["preprocess.py:84", "preprocess.py:90", "preprocess.py:202"]
   },
   {
     "id": 4,
-    "title": "Replace the TOL preprocessor with a TOL dataspec",
-    "description": "Remove the separate TOL loader (and its --window, --top-k, --features options) in favor of a TOL dataspec JSON for the generic event-row processor (see issue 5). TOL data comes from a private source and will never be public, so the TOL spec is saved with the data, not committed to this repository. Check that the dataspec covers TOL's features (sent/received row counts, bytes/frame length, port entropy per IP) before removing tol.py.",
-    "refs": ["AaltoAD/preprocessing/tol.py", "AaltoAD/preprocessing/nettraffic.py", "preprocess.py"]
+    "title": "Remove the TOL preprocessor",
+    "description": "TOL can be fully reproduced with the nettraffic processor and a TOL dataspec, so the separate TOL loader is no longer needed. Remove tol.py, the TOL dispatch in preprocess.py (names starting with 'TOL'), and the TOL-only options --top-k, --features and --window. TOL data comes from a private source and will never be public, so the TOL spec is saved with the data, not committed to this repository.",
+    "refs": ["AaltoAD/preprocessing/tol.py", "preprocess.py:7", "preprocess.py:101", "preprocess.py:170", "preprocess.py:202"]
   },
   {
     "id": 5,
@@ -68,7 +68,7 @@
   {
     "id": 21,
     "title": "Move segments into the dataspec",
-    "description": "Segments are given with --segment on the command line, and the same segments are applied to every CSV in a --csv group. Put them in the dataspec JSON instead, so the segmentation stays with the data definition.",
+    "description": "Segments are given with --segment on the command line, and the same segments are applied to every CSV in a --csv group. Put them in the dataspec JSON instead, so the segmentation stays with the data definition. This ties a dataspec to one CSV or one group of CSVs; decided that is acceptable: for other data, copy the dataspec and edit its segments.",
     "refs": ["preprocess.py", "AaltoAD/preprocessing/nettraffic.py", "ELEC_dataspec.json"]
   },
   {
@@ -98,7 +98,31 @@
   {
     "id": 26,
     "title": "Split main.py and install entry points",
-    "description": "Everything runs through main.py or preprocess.py, and main.py combines training and reporting. Split it into separate training and reporting commands, and make these and preprocessing console entry points installed with the library (pyproject.toml).",
+    "description": "Everything runs through main.py or preprocess.py, and main.py combines training and reporting. Make console entry points installed with the library (pyproject.toml). The number of commands is not settled; probably two: one for the heavy processing (preprocessing and training, see issue 28) and one for reporting, which runs locally on a smaller system (see issue 30 on where metrics are computed). Overlaps with issues 28, 29 and 30.",
     "refs": ["main.py", "preprocess.py", "pyproject.toml"]
+  },
+  {
+    "id": 27,
+    "title": "Option to smooth prediction errors with a rolling mean before metrics",
+    "description": "User request: an option to smooth the prediction errors (anomaly scores) with a rolling mean before thresholds and metrics are computed. Open points: window size option and its default (off); trailing (causal) or centered window; smoothing must not cross segment boundaries; calibration scores must be smoothed the same way so the thresholds are fitted on smoothed scores; the threshold cache under results/_shared_thresholds/ must include the window in its key. Where it is implemented depends on issue 30 (metrics are currently computed both in the main run and in reporting); if reporting owns the metrics, smoothing can be a reporting option and needs no retraining.",
+    "refs": ["AaltoAD/run_experiment.py", "AaltoAD/report/load_results.py", "AaltoAD/thresholds/shared.py"]
+  },
+  {
+    "id": 28,
+    "title": "Make preprocessing part of main",
+    "description": "The three commands (preprocess.py, main.py, reporting) were written ad hoc on top of TranAD. Preprocessing could be done by main: point it either to a CSV and a dataspec, or to a dataset in the data folder that has a predefined preprocessor. Depends on issue 29 (how the preprocessor and dataset parameters are selected). Related: issue 5 (main.py accepts a processed folder or path), issue 26 (splitting main.py and entry points), issue 3 (output folder / dataset name).",
+    "refs": ["main.py", "preprocess.py", "AaltoAD/experiments.py"]
+  },
+  {
+    "id": 29,
+    "title": "Rework dataset parameters and preprocessor selection",
+    "description": "Selecting the preprocessor is too complicated: it is decided from the dataset name (a fixed list of names, a TOL prefix, nettraffic), and the options of each preprocessor are mixed together on the preprocess.py command line. The dataset parameters as a whole need to be reworked. Affects issue 28 (preprocessing from main) and overlaps with issues 3, 4, 5, 8 and 21.",
+    "refs": ["preprocess.py", "AaltoAD/preprocessing/", "AaltoAD/constants.py"]
+  },
+  {
+    "id": 30,
+    "title": "Decide where metrics are computed: main run or reporting",
+    "description": "Reporting is the part that runs locally on a smaller system, but metrics are computed in both places: run_experiment computes POT, oracle and conformal metrics during the main run and writes them to the results JSON and benchmark CSV, and the report loads the results and fits the thresholds again (load_results._apply_thresholds, shared blocks next to the local pot/oracle blocks). Decide which side owns the metrics; one option is that the main run only saves scores and losses and reporting computes all thresholds and metrics. Affects issue 27 (smoothing), issue 23 (threshold switches) and issue 18 (metric calculations), and issue 26 (splitting main.py).",
+    "refs": ["AaltoAD/run_experiment.py", "AaltoAD/report/load_results.py", "AaltoAD/thresholds/shared.py"]
   }
 ]
