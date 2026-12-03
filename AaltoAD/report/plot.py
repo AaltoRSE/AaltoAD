@@ -92,17 +92,16 @@ def _plot_threshold(result, method):
     return value if value > 0 and not math.isnan(value) else None
 
 
-def _by_timestamp(df, column):
-    """Return `df[column]` indexed by the CSV's integer ``timestamp`` column.
+def _by_timestamp(values, timestamps):
+    """Return `values` as a Series indexed by the integer test `timestamps`.
 
     Windowed models drop the first rows of every segment, so row numbers do not
     line up between models; the timestamp does. Falls back to the row number
-    when the column is missing or not integer.
+    when `timestamps` is None or not integer.
     """
-    values = df[column]
-    if "timestamp" in df.columns and pd.api.types.is_integer_dtype(df["timestamp"]):
-        return pd.Series(values.values, index=df["timestamp"].values)
-    return values.reset_index(drop=True)
+    if timestamps is not None and np.issubdtype(timestamps.dtype, np.integer):
+        return pd.Series(values, index=timestamps)
+    return pd.Series(values)
 
 
 def _test_segment_bounds(dataset):
@@ -166,10 +165,11 @@ def generate_prediction_error_plot(
     instead of the top `n_models` by `model_order`; a hand-picked
     ``model-order.json`` is passed that way (see `plot_model_selection`).
 
-    For each model, take its best result (by `selection_metric`), read the matching
-    ``*_labels.csv``, and plot the ``prediction_error`` column scaled by that
-    model's `threshold_method` threshold, so the threshold is 1 for every
-    model. Series are aligned on the CSV's ``timestamp`` column, since windowed
+    For each model, take its best result (by `selection_metric`) and plot its
+    test prediction errors (``result["_scores"]``, see
+    `load_results.load_model_runs`) scaled by that model's `threshold_method`
+    threshold, so the threshold is 1 for every model. Series are aligned on
+    the test timestamps, since windowed
     models drop different rows at each segment start; calibration scores are
     left out because they carry no timestamps. The threshold is drawn once
     (dashed) and anomaly regions are shaded once. The
@@ -182,20 +182,9 @@ def generate_prediction_error_plot(
     best_by_model = {}
     for model, results in by_model.items():
         best = metrics.best_result(results, selection_metric)
-        if not best:
+        if not best or best.get("_scores") is None:
             continue
-        src = best.get("_source_path")
-        if not src:
-            continue
-        csv_path = src.replace("_results.json", "_labels.csv")
-        if not os.path.exists(csv_path):
-            continue
-        try:
-            df = pd.read_csv(csv_path)
-        except (ValueError, OSError):
-            continue
-        if "prediction_error" not in df.columns:
-            continue
+        sc = best["_scores"]
         # Scale by the report's threshold, so it maps to 1 for every model.
         threshold = _plot_threshold(best, threshold_method)
         if not threshold:
@@ -203,13 +192,12 @@ def generate_prediction_error_plot(
                 f"No usable {threshold_method} threshold for {model}; skipping in plot."
             )
             continue
-        series[model] = _by_timestamp(df, "prediction_error") / threshold
+        series[model] = _by_timestamp(sc["test"], sc["timestamps"]) / threshold
         best_by_model[model] = best
         # Ground truth is shared across models for a dataset; each windowed
         # model misses some rows, so take the union over the models.
-        if "ground_truth" in df.columns:
-            gt = _by_timestamp(df, "ground_truth")
-            ground_truth = gt if ground_truth is None else ground_truth.combine_first(gt)
+        gt = _by_timestamp(sc["labels"], sc["timestamps"])
+        ground_truth = gt if ground_truth is None else ground_truth.combine_first(gt)
 
     if not series:
         print(f"No prediction_error data found for {dataset}; skipping plot.")
@@ -269,10 +257,11 @@ def generate_model_plots(
 ):
     """Plot the best result per model as prediction error vs. threshold.
 
-    For each model, take its best result (by `selection_metric`), read the matching
-    ``*_labels.csv``, and plot the ``prediction_error`` series (downsampled
-    to every 10th time step) against the POT and oracle thresholds (scaled
-    by the metric's own threshold) with ground-truth anomaly regions shaded.
+    For each model, take its best result (by `selection_metric`) and plot its
+    calibration and test prediction errors (``result["_scores"]``, see
+    `load_results.load_model_runs`; downsampled to every 10th time step)
+    against the POT and oracle thresholds (scaled by the metric's own
+    threshold) with ground-truth anomaly regions shaded.
     Each model is written to ``output_dir`` (typically
     ``reports/<dataset>/plots/``) as a PNG.
     """
@@ -281,18 +270,9 @@ def generate_model_plots(
         best = metrics.best_result(results, selection_metric)
         if not best:
             continue
-        src = best.get("_source_path")
-        if not src:
-            continue
-        csv_path = src.replace("_results.json", "_labels.csv")
-        if not os.path.exists(csv_path):
-            print(f"No labels CSV for {model} best result; skipping plot.")
-            continue
-        try:
-            df = pd.read_csv(csv_path)
-        except (ValueError, OSError):
-            continue
-        if "prediction_error" not in df.columns:
+        sc = best.get("_scores")
+        if sc is None:
+            print(f"No scores for {model} best result; skipping plot.")
             continue
 
         reference = _thresholds(best)
@@ -302,23 +282,14 @@ def generate_model_plots(
             continue
 
         # Scale by the threshold of the method the metric names so it maps to 1.
-        series = df["prediction_error"].reset_index(drop=True) / threshold
+        series = pd.Series(sc["test"]) / threshold
 
-        # Prepend calibration scores at negative steps when the sidecar exists.
-        calib_path = src.replace("_results.json", "_calib_scores.csv")
-        n_calib = 0
-        if os.path.exists(calib_path):
-            try:
-                calib = pd.read_csv(calib_path)["prediction_error"] / threshold
-                n_calib = len(calib)
-                series = pd.concat(
-                    [
-                        pd.Series(calib.values, index=range(-n_calib, 0)),
-                        series,
-                    ]
-                )
-            except (ValueError, OSError, KeyError):
-                n_calib = 0
+        # Prepend the calibration scores at negative steps.
+        n_calib = len(sc["calib"])
+        if n_calib:
+            series = pd.concat(
+                [pd.Series(sc["calib"] / threshold, index=range(-n_calib, 0)), series]
+            )
 
         low, series = _downsample(series, downsample_mode, downsample_window)
         series = series.rename("prediction_error")
@@ -336,8 +307,7 @@ def generate_model_plots(
             style.draw_threshold_line(
                 ax, value / threshold, f"{name} threshold", color=color
             )
-        if "ground_truth" in df.columns:
-            style.shade_anomalies(ax, df["ground_truth"])
+        style.shade_anomalies(ax, pd.Series(sc["labels"]))
         if n_calib:
             style.mark_calibration_end(ax)
         ax.set_xlabel("time step")

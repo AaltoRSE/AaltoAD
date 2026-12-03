@@ -1,9 +1,14 @@
-"""Generate dataset reports (HTML, PDF, CSV, LaTeX) from sweep result JSON files,
-selecting and ordering each model's runs by metric."""
+"""Generate dataset reports (HTML, PDF, CSV, LaTeX) from sweep results,
+selecting each model's run by metric and calculating its metric blocks."""
 
 import os
 
+from AaltoAD import constants
 from AaltoAD.report import cli, load_results, loss_curves, metrics, plot, tables
+from AaltoAD.thresholds import fit
+
+# Default risk of the POT fit for a run whose hyperparameters set no q.
+DEFAULT_POT_Q = 1e-5
 
 
 def generate_report(args, results_folder="results"):
@@ -24,7 +29,8 @@ def generate_report(args, results_folder="results"):
     `args.threshold` names the threshold method every table quotes and every
     plot is scaled by (normalized with `cli.method_name`). `args.selection_metric` is a
     comma-separated list of metric names inside it (see `cli.metric_list`): it
-    selects each model's run. `args.model_order`, in the same form, orders the
+    selects each model's run (see `_select_run`); all metric blocks are then
+    calculated for the selected runs only. `args.model_order`, in the same form, orders the
     models in every table and plot. `args.conformal_q` is the false alarm rate
     the conformal threshold targets, and `args.downsample`/`args.downsample_window`
     decide how plotted series are reduced, `args.table_columns` which columns
@@ -43,15 +49,22 @@ def generate_report(args, results_folder="results"):
     table_blocks = args.table_blocks
 
     dataset = args.dataset
-    by_model = load_results.load_results(dataset, results_folder, conformal_q)
+    by_model = load_results.load_model_runs(dataset, results_folder)
     if not by_model:
         return
 
-    selected = {
-        model: [metrics.best_result(results, selection_metric, threshold_method)]
-        for model, results in by_model.items()
-        if results
-    }
+    selected = {}
+    for model, runs in by_model.items():
+        best = _select_run(
+            dataset, model, runs, selection_metric, threshold_method, conformal_q
+        )
+        if best is None:
+            print(f"No run of {model} has score CSVs; leaving it out of the report.")
+            continue
+        _fit(dataset, model, best, conformal_q, fit.METHOD_BLOCKS)
+        selected[model] = [best]
+    if not selected:
+        return
     _generate_dataset_report(
         dataset,
         selection_metric,
@@ -72,6 +85,35 @@ def generate_report(args, results_folder="results"):
         os.path.join("reports", dataset, "loss_curves"),
         selected=selected,
     )
+
+
+def _fit(dataset, model, run, conformal_q, methods):
+    """Calculate the `methods` blocks of `run` from its ``_scores`` and attach them."""
+    constants.initialize(dataset, model)
+    sc = run["_scores"]
+    q = run.get("applied_hyperparameters", {}).get("q", DEFAULT_POT_Q)
+    run.update(
+        fit.fit_blocks(
+            sc["calib"], sc["test"], sc["labels"], q, constants.level, conformal_q, methods
+        )
+    )
+
+
+def _select_run(dataset, model, runs, selection_metric, threshold_method, conformal_q):
+    """Return the best of `model`'s `runs` by `selection_metric`, or None.
+
+    Only runs with scores (``_scores``) are candidates. A selection metric
+    made of top-level values such as ``calibration_loss`` needs no
+    thresholds; otherwise the `threshold_method` block is calculated for
+    every candidate before ranking.
+    """
+    candidates = [r for r in runs if r.get("_scores") is not None]
+    if not candidates:
+        return None
+    if not all(name in metrics.TOP_LEVEL_METRICS for name in selection_metric):
+        for run in candidates:
+            _fit(dataset, model, run, conformal_q, (threshold_method,))
+    return metrics.best_result(candidates, selection_metric, threshold_method)
 
 
 def _order_models(

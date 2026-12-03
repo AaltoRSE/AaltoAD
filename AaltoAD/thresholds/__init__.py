@@ -1,1 +1,1 @@
-"""Threshold fitting and metric recomputation shared across datasets."""
+"""Threshold fitting and metric calculation from saved prediction errors."""

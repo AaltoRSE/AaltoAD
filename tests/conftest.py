@@ -33,7 +33,7 @@ def _write_dataset(tmp_path, name, seed, hp_suffix="M_exp1.0"):
     pointing at the results JSON.
     """
     ds_dir = tmp_path / name
-    ds_dir.mkdir()
+    ds_dir.mkdir(exist_ok=True)
 
     scores, labels = _make_series(seed)
     calib_rng = np.random.default_rng(seed + 100)

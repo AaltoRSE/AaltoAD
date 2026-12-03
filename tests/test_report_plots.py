@@ -224,3 +224,26 @@ def test_no_detection_and_its_dash():
     assert metrics.format_metric(detected, "conformal.P_latency", "conformal") == "12"
     # Other columns are unaffected by a non-detection.
     assert metrics.format_metric(never, "conformal.FPR", "conformal") == "0"
+
+
+def test_plots_draw_from_the_loaded_scores_without_the_csvs(tmp_path, synthetic_dataset):
+    from AaltoAD.report import load_results
+    from AaltoAD.thresholds import fit
+
+    _, scores, labels, calib = synthetic_dataset("ds_a", seed=1)
+    by_model = load_results.load_model_runs("ds_a", results_folder=str(tmp_path))
+    run = by_model["M"][0]
+    run.update(fit.fit_blocks(calib, scores, labels, 1e-3, 0.98, 0.01, methods=("conformal",)))
+    for csv in (tmp_path / "ds_a").glob("*.csv"):
+        csv.unlink()
+
+    overlay = tmp_path / "overlay.png"
+    plot.generate_prediction_error_plot(
+        "ds_a", "calibration_loss", by_model, str(overlay), threshold_method="conformal"
+    )
+    plot.generate_model_plots(
+        "ds_a", "calibration_loss", by_model, str(tmp_path / "plots"), threshold_method="conformal"
+    )
+
+    assert overlay.exists()
+    assert (tmp_path / "plots" / "M.png").exists()

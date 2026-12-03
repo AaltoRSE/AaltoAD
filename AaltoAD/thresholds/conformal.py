@@ -9,8 +9,7 @@ distribution -- so the two give similar thresholds, and conformal needs no fit
 that can fail to converge.
 
 Because the guarantee comes from the calibration sample, the threshold is fit
-on all of it at once: `AaltoAD.thresholds.shared` pools the calibration scores
-of every dataset in a report and fits one threshold for them all.
+on all of a run's calibration scores at once (see `AaltoAD.thresholds.fit`).
 """
 
 import math

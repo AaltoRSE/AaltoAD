@@ -4,19 +4,20 @@ import pandas as pd
 
 
 def load_run_scores(result):
-    """Load (calib, test, labels) arrays for one saved result dict.
+    """Load the prediction errors and labels of one saved result dict.
 
     Reads ``<...>_labels.csv`` (columns include ``ground_truth`` and
-    ``prediction_error``) and ``<...>_calib_scores.csv`` (column
-    ``prediction_error``), located next to ``result["_source_path"]`` by
-    replacing the ``_results.json`` suffix (same convention as
-    ``report.py``'s ``generate_prediction_error_plot``).
+    ``prediction_error``, optionally ``timestamp``) and
+    ``<...>_calib_scores.csv`` (column ``prediction_error``), located next to
+    ``result["_source_path"]`` by replacing the ``_results.json`` suffix.
 
-    Returns ``(calib, test, labels)`` as float numpy arrays (via
-    ``pandas.Series.to_numpy``), or ``None`` if the source path is missing,
-    either CSV cannot be read, or a required column is absent. The
-    calibration CSV may have a different row count than the test CSV; that
-    is expected and not treated as an error.
+    Returns:
+        A dict with float numpy arrays ``calib`` (calibration prediction
+        errors), ``test`` (test prediction errors) and ``labels`` (test ground
+        truth), and ``timestamps``: the test ``timestamp`` column as a numpy
+        array, or None when the CSV has none. Returns None if the source path
+        is missing, either CSV cannot be read, or a required column is absent.
+        The calibration CSV may have a different row count than the test CSV.
     """
     src = result.get("_source_path")
     if not src:
@@ -35,7 +36,12 @@ def load_run_scores(result):
         return None
     if "prediction_error" not in calib_df.columns:
         return None
-    test = labels_df["prediction_error"].to_numpy(dtype=float)
-    labels = labels_df["ground_truth"].to_numpy(dtype=float)
-    calib = calib_df["prediction_error"].to_numpy(dtype=float)
-    return calib, test, labels
+    timestamps = (
+        labels_df["timestamp"].to_numpy() if "timestamp" in labels_df.columns else None
+    )
+    return {
+        "calib": calib_df["prediction_error"].to_numpy(dtype=float),
+        "test": labels_df["prediction_error"].to_numpy(dtype=float),
+        "labels": labels_df["ground_truth"].to_numpy(dtype=float),
+        "timestamps": timestamps,
+    }

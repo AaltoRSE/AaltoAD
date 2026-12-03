@@ -1,4 +1,4 @@
-"""Oracle-threshold metrics and a vectorised multi-dataset oracle threshold search."""
+"""Vectorised search for the oracle threshold, the F1-optimal one on the test labels."""
 
 import numpy as np
 
@@ -82,38 +82,27 @@ def _expanded_counts(scores, labels, candidates):
     return tp, fp, fn
 
 
-def shared_oracle_threshold(scores_list, labels_list, expand_segments):
-    """Search one oracle threshold maximising pooled adjusted-F1 over several datasets.
+def oracle_threshold(scores, labels, expand_segments):
+    """Search the oracle threshold: the one maximising F1 on the test labels.
 
-    Candidate thresholds are the sorted unique values of all scores
-    concatenated across datasets. For each candidate, per-dataset confusion
-    counts are computed vectorised (raw case: point-wise via sorted
-    cumulative sums; expanded case: per-segment, a labelled segment counts
-    as detected iff its max score is > threshold — see ``_expanded_counts``
-    for the approximation this implies relative to exact
-    ``adjust_predicts`` semantics) and summed over datasets (no segment
-    crosses a dataset boundary). The threshold with the highest pooled F1 is
+    Candidate thresholds are the sorted unique values of `scores`. For each
+    candidate the confusion counts are computed vectorised (raw case:
+    point-wise via sorted cumulative sums; expanded case: per segment, a
+    labelled segment counts as detected iff its max score is > threshold —
+    see ``_expanded_counts`` for the approximation this implies relative to
+    exact ``adjust_predicts`` semantics). The threshold with the highest F1 is
     returned; ties are broken toward the *higher* threshold (fewer alarms).
     This function only searches; call ``common_metrics`` with the returned
     threshold for the exact, authoritative metrics.
     """
-    candidates = np.unique(
-        np.concatenate([np.asarray(s, dtype=float) for s in scores_list])
-    )
-    total_tp = np.zeros(len(candidates))
-    total_fp = np.zeros(len(candidates))
-    total_fn = np.zeros(len(candidates))
-    for scores, labels in zip(scores_list, labels_list):
-        if expand_segments:
-            tp, fp, fn = _expanded_counts(scores, labels, candidates)
-        else:
-            tp, fp = _raw_counts(scores, labels, candidates)
-            fn = float(np.asarray(labels, dtype=float).sum()) - tp
-        total_tp += tp
-        total_fp += fp
-        total_fn += fn
+    candidates = np.unique(np.asarray(scores, dtype=float))
+    if expand_segments:
+        tp, fp, fn = _expanded_counts(scores, labels, candidates)
+    else:
+        tp, fp = _raw_counts(scores, labels, candidates)
+        fn = float(np.asarray(labels, dtype=float).sum()) - tp
 
-    denom = 2 * total_tp + total_fp + total_fn
-    f1 = np.where(denom > 0, 2 * total_tp / np.where(denom > 0, denom, 1.0), 0.0)
+    denom = 2 * tp + fp + fn
+    f1 = np.where(denom > 0, 2 * tp / np.where(denom > 0, denom, 1.0), 0.0)
     best_idx = np.flatnonzero(f1 == f1.max())[-1]
     return float(candidates[best_idx])

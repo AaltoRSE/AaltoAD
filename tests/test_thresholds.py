@@ -3,7 +3,6 @@ import math
 import os
 
 import numpy as np
-import pandas as pd
 import pytest
 
 import AaltoAD.constants
@@ -14,8 +13,7 @@ from AaltoAD.report import load_results
 from AaltoAD.thresholds import conformal
 from AaltoAD.thresholds import oracle as oracle_mod
 from AaltoAD.thresholds import pot_fit
-from AaltoAD.thresholds import scores as scores_mod
-from AaltoAD.thresholds import shared as shared_mod
+from AaltoAD.thresholds import fit as fit_mod
 
 
 
@@ -88,225 +86,173 @@ def test_pot_metrics_nan_threshold_gives_all_nan_dict():
 
 
 # ---------------------------------------------------------------------------
-# 2. shared_oracle_threshold equals a brute-force sweep
+# 2. oracle_threshold equals a brute-force sweep
 # ---------------------------------------------------------------------------
 
-def _brute_force_pooled_threshold(scores_list, labels_list, expand_segments):
-    """Sweep all unique scores, compute pooled F1 over datasets, return best (value, thr)."""
-    candidates = np.unique(np.concatenate(scores_list))
+def _brute_force_threshold(scores, labels, expand_segments):
+    """Sweep all unique scores and return the best (F1, threshold), ties to the higher threshold."""
     best_f1 = -1.0
     best_thr = None
-    for thr in candidates:
-        tp = fp = fn = 0
-        for scores, labels in zip(scores_list, labels_list):
-            m = common_metrics(scores, labels, thr, expand_segments=expand_segments)
-            tp += m['TP']
-            fp += m['FP']
-            fn += m['FN']
-        denom = 2 * tp + fp + fn
-        f1 = 0.0 if denom == 0 else 2 * tp / denom
+    for thr in np.unique(scores):
+        m = common_metrics(scores, labels, thr, expand_segments=expand_segments)
+        denom = 2 * m['TP'] + m['FP'] + m['FN']
+        f1 = 0.0 if denom == 0 else 2 * m['TP'] / denom
         if f1 > best_f1 or (f1 == best_f1 and thr > best_thr):
             best_f1 = f1
             best_thr = thr
     return best_f1, best_thr
 
 
+@pytest.mark.parametrize("seed", [1, 2])
 @pytest.mark.parametrize("expand_segments", [False, True])
-def test_shared_oracle_threshold_matches_brute_force_sweep(expand_segments, synthetic_series):
-    scores_a, labels_a = synthetic_series(1)
-    scores_b, labels_b = synthetic_series(2)
-    scores_list = [scores_a, scores_b]
-    labels_list = [labels_a, labels_b]
+def test_oracle_threshold_matches_brute_force_sweep(expand_segments, seed, synthetic_series):
+    scores, labels = synthetic_series(seed)
 
-    expected_f1, expected_thr = _brute_force_pooled_threshold(scores_list, labels_list, expand_segments)
+    expected_f1, expected_thr = _brute_force_threshold(scores, labels, expand_segments)
+    got_thr = oracle_mod.oracle_threshold(scores, labels, expand_segments=expand_segments)
 
-    got_thr = oracle_mod.shared_oracle_threshold(scores_list, labels_list, expand_segments=expand_segments)
-
-    got_f1 = 0.0
-    tp = fp = fn = 0
-    for scores, labels in zip(scores_list, labels_list):
-        m = common_metrics(scores, labels, got_thr, expand_segments=expand_segments)
-        tp += m['TP']
-        fp += m['FP']
-        fn += m['FN']
-    denom = 2 * tp + fp + fn
-    got_f1 = 0.0 if denom == 0 else 2 * tp / denom
-
+    m = common_metrics(scores, labels, got_thr, expand_segments=expand_segments)
+    denom = 2 * m['TP'] + m['FP'] + m['FN']
+    got_f1 = 0.0 if denom == 0 else 2 * m['TP'] / denom
     assert got_f1 == pytest.approx(expected_f1)
     # tie rule: the returned threshold is the highest among those tied for best F1
     assert got_thr == pytest.approx(expected_thr)
 
 
 # ---------------------------------------------------------------------------
-# 3. shared_threshold_blocks
+# 3. fit.fit_blocks
 # ---------------------------------------------------------------------------
 
-def test_shared_threshold_blocks_identical_thresholds_and_summed_counts(tmp_path, monkeypatch, synthetic_dataset):
+@pytest.mark.parametrize("method", ["pot", "oracle", "conformal"])
+def test_fit_blocks_fits_each_threshold_on_the_right_data(monkeypatch, method, synthetic_series):
+    """POT and conformal are fitted on the calibration scores, oracle on the test labels."""
     monkeypatch.setattr(pot_fit, "SPOT", DummySPOT)
+    scores, labels = synthetic_series(1)
+    calib = np.random.default_rng(101).random(30)
 
-    result_a, *_ = synthetic_dataset("ds_a", seed=1)
-    result_b, *_ = synthetic_dataset("ds_b", seed=2)
-
-    results_by_dataset = {"ds_a": result_a, "ds_b": result_b}
-    blocks = shared_mod.shared_threshold_blocks(results_by_dataset, q=1e-5, level=AaltoAD.constants.level)
-
-    assert blocks is not None
-    for ds in ("ds_a", "ds_b"):
-        for block_name in ("pot", "pot_expanded", "oracle", "oracle_expanded"):
-            assert block_name in blocks[ds]
-
-    assert blocks["ds_a"]["pot"]["threshold"] == pytest.approx(blocks["ds_b"]["pot"]["threshold"])
-    assert blocks["ds_a"]["oracle"]["threshold"] == pytest.approx(blocks["ds_b"]["oracle"]["threshold"])
-
-    # Pool the scores the blocks were computed from, as read back from disk:
-    # the CSV round trip can move a score by an ulp, flipping a point that
-    # sits exactly on the threshold.
-    _, disk_scores_a, disk_labels_a = scores_mod.load_run_scores(result_a)
-    _, disk_scores_b, disk_labels_b = scores_mod.load_run_scores(result_b)
-    pooled_scores = np.concatenate([disk_scores_a, disk_scores_b])
-    pooled_labels = np.concatenate([disk_labels_a, disk_labels_b])
-
-    for method, tp_key, fp_key, fn_key in (
-        ("pot", "TP", "FP", "FN"),
-        ("oracle", "TP", "FP", "FN"),
-    ):
-        thr = blocks["ds_a"][method]["threshold"]
-        if method == "pot":
-            pooled_metrics = common_metrics(pooled_scores, pooled_labels, thr, expand_segments=False)
-        else:
-            pooled_metrics = common_metrics(pooled_scores, pooled_labels, thr, expand_segments=False)
-
-        sum_tp = blocks["ds_a"][method][tp_key] + blocks["ds_b"][method][tp_key]
-        sum_fp = blocks["ds_a"][method][fp_key] + blocks["ds_b"][method][fp_key]
-        sum_fn = blocks["ds_a"][method][fn_key] + blocks["ds_b"][method][fn_key]
-        assert sum_tp == pytest.approx(pooled_metrics[tp_key])
-        assert sum_fp == pytest.approx(pooled_metrics[fp_key])
-        assert sum_fn == pytest.approx(pooled_metrics[fn_key])
-
-
-def test_shared_threshold_blocks_returns_none_when_csv_missing(tmp_path, monkeypatch, synthetic_dataset):
-    monkeypatch.setattr(pot_fit, "SPOT", DummySPOT)
-
-    result_a, *_ = synthetic_dataset("ds_a", seed=1)
-    result_b, *_ = synthetic_dataset("ds_b", seed=2)
-
-    # remove one of ds_b's CSVs
-    os.remove(str(tmp_path / "ds_b" / "M_exp1.0_calib_scores.csv"))
-
-    blocks = shared_mod.shared_threshold_blocks(
-        {"ds_a": result_a, "ds_b": result_b}, q=1e-5, level=AaltoAD.constants.level
+    blocks = fit_mod.fit_blocks(
+        calib, scores, labels, 1e-5, AaltoAD.constants.level, AaltoAD.constants.CONFORMAL_Q
     )
-    assert blocks is None
-
-
-# ---------------------------------------------------------------------------
-# 4. load_results.load_results — threshold application
-# ---------------------------------------------------------------------------
-
-def test_each_dataset_is_fit_on_its_own_calibration(tmp_path, monkeypatch, synthetic_dataset):
-    """Every dataset is thresholded on its own baseline."""
-    monkeypatch.setattr(pot_fit, "SPOT", DummySPOT)
-    ds_a_name, ds_b_name = "synthetic_a", "synthetic_b"
-    synthetic_dataset(ds_a_name, seed=1)
-    synthetic_dataset(ds_b_name, seed=2)
-    a = load_results.load_results(ds_a_name, results_folder=str(tmp_path))["M"][0]
-    b = load_results.load_results(ds_b_name, results_folder=str(tmp_path))["M"][0]
-    # Different calibration data, so different thresholds.
-    # (POT is not checked here: DummySPOT returns a fixed threshold.)
-    assert a["conformal"]["threshold"] != pytest.approx(b["conformal"]["threshold"])
-
-    # Each conformal threshold is the one its own calibration gives.
-    from AaltoAD.thresholds.conformal import conformal_threshold
-    import AaltoAD.constants as constants
-    for r in (a, b):
-        calib = pd.read_csv(r["_source_path"].replace("_results.json", "_calib_scores.csv"))
-        expected = conformal_threshold(calib["prediction_error"].to_numpy(), constants.CONFORMAL_Q)
-        assert r["conformal"]["threshold"] == pytest.approx(expected)
-
-
-# ---------------------------------------------------------------------------
-# 5. load_results calculates every metric block from the prediction errors
-# ---------------------------------------------------------------------------
-
-@pytest.mark.parametrize("method", ["pot", "oracle", "conformal"])
-def test_load_results_replaces_metric_block_from_file(
-    tmp_path, monkeypatch, method, synthetic_dataset
-):
-    """A metric block in the result file is ignored and calculated again."""
-    monkeypatch.setattr(pot_fit, "SPOT", DummySPOT)
-    synthetic_dataset("ds_a", seed=1)
-    path = tmp_path / "ds_a" / "M_exp1.0_results.json"
-    data = json.loads(path.read_text())
-    block = {"threshold": 42.0, "F1": 0.123}
-    data[method] = block
-    path.write_text(json.dumps(data))
-
-    by_model = load_results.load_results("ds_a", results_folder=str(tmp_path))
-
-    assert by_model["M"][0][method]["threshold"] != 42.0
-
-
-@pytest.mark.parametrize("method", ["pot", "oracle", "conformal"])
-def test_load_results_calculates_metric_block(
-    tmp_path, monkeypatch, method, synthetic_dataset
-):
-    """Each metric block is calculated from the prediction errors, the
-    threshold fitted from the calibration scores."""
-    monkeypatch.setattr(pot_fit, "SPOT", DummySPOT)
-    _, scores, labels, calib = synthetic_dataset("ds_a", seed=1)
-
-    by_model = load_results.load_results("ds_a", results_folder=str(tmp_path))
-    result = by_model["M"][0]
 
     expected_threshold = {
         "pot": 0.6,  # DummySPOT's constant extreme quantile
-        "conformal": conformal.conformal_threshold(
-            calib, AaltoAD.constants.CONFORMAL_Q
-        ),
-        "oracle": oracle_mod.shared_oracle_threshold(
-            [scores], [labels], expand_segments=False
-        ),
+        "conformal": conformal.conformal_threshold(calib, AaltoAD.constants.CONFORMAL_Q),
+        "oracle": oracle_mod.oracle_threshold(scores, labels, expand_segments=False),
     }[method]
-    assert result[method]["threshold"] == pytest.approx(expected_threshold)
-    assert "F1" in result[method]
+    assert blocks[method]["threshold"] == pytest.approx(expected_threshold)
+    assert set(blocks) == set(fit_mod.METHOD_BLOCKS)
 
 
-def test_load_results_leaves_unfitted_results_without_file_blocks(
-    tmp_path, monkeypatch, synthetic_dataset
-):
-    """A result whose scores cannot be loaded keeps no metric block from its file."""
-    monkeypatch.setattr(pot_fit, "SPOT", DummySPOT)
-    synthetic_dataset("ds_a", seed=1)
-    os.remove(str(tmp_path / "ds_a" / "M_exp1.0_calib_scores.csv"))
+def test_fit_blocks_fits_only_the_requested_thresholds(monkeypatch, synthetic_series):
+    def fail(*args, **kwargs):
+        raise AssertionError("threshold fitted although its block was not requested")
+
+    monkeypatch.setattr(pot_fit, "fit_pot_threshold", fail)
+    monkeypatch.setattr(oracle_mod, "oracle_threshold", fail)
+    scores, labels = synthetic_series(2)
+
+    blocks = fit_mod.fit_blocks(
+        np.random.default_rng(0).random(30), scores, labels, 1e-5, 0.98, 0.01,
+        methods=("conformal",),
+    )
+
+    assert set(blocks) == {"conformal"}
+
+
+# ---------------------------------------------------------------------------
+# 4. load_results.load_model_runs
+# ---------------------------------------------------------------------------
+
+def test_load_model_runs_attaches_scores_and_drops_file_blocks(tmp_path, synthetic_dataset):
+    _, scores, labels, calib = synthetic_dataset("ds_a", seed=1)
     path = tmp_path / "ds_a" / "M_exp1.0_results.json"
     data = json.loads(path.read_text())
     data["pot"] = {"threshold": 42.0, "F1": 0.123}
     path.write_text(json.dumps(data))
 
-    by_model = load_results.load_results("ds_a", results_folder=str(tmp_path))
+    run = load_results.load_model_runs("ds_a", results_folder=str(tmp_path))["M"][0]
 
-    assert not any(name in by_model["M"][0] for name in shared_mod.METHOD_BLOCKS)
-
-
-def test_group_configurations_groups_by_model_and_key_and_picks_best():
-    r1 = {"applied_hyperparameters": {"a": 1}, "calibration_loss": 0.5}
-    r2 = {"applied_hyperparameters": {"a": 1}, "calibration_loss": 0.1}
-    r3 = {"applied_hyperparameters": {"a": 2}, "calibration_loss": 0.3}
-    by_dataset = {"d1": {"M": [r1, r2]}, "d2": {"M": [r3]}}
-    key = lambda r: json.dumps(r["applied_hyperparameters"], sort_keys=True)
-    best = lambda rs: min(rs, key=lambda r: r["calibration_loss"])
-    groups = shared_mod.group_configurations(by_dataset, key, best)
-    assert set(groups) == {("M", key(r1)), ("M", key(r3))}
-    assert groups[("M", key(r1))] == {"d1": r2}
-    assert groups[("M", key(r3))] == {"d2": r3}
+    assert not any(name in run for name in fit_mod.METHOD_BLOCKS)
+    assert run["_scores"]["test"] == pytest.approx(scores)
+    assert run["_scores"]["labels"] == pytest.approx(labels)
+    assert run["_scores"]["calib"] == pytest.approx(calib)
+    assert run["_scores"]["timestamps"].tolist() == list(range(len(scores)))
 
 
-def test_apply_blocks_replaces_the_top_level_blocks():
-    r = {"pot": 1, "oracle": 2, "calibration_loss": 0.5}
-    blocks = {"d": {"pot": "p", "pot_expanded": "pe", "oracle": "o", "oracle_expanded": "oe"}}
-    shared_mod.apply_blocks({"d": r}, blocks)
-    assert r == {"pot": "p", "pot_expanded": "pe", "oracle": "o", "oracle_expanded": "oe",
-                 "calibration_loss": 0.5}
+def test_load_model_runs_keeps_a_run_without_scores(tmp_path, synthetic_dataset):
+    synthetic_dataset("ds_a", seed=1)
+    os.remove(str(tmp_path / "ds_a" / "M_exp1.0_calib_scores.csv"))
+
+    runs = load_results.load_model_runs("ds_a", results_folder=str(tmp_path))["M"]
+
+    assert len(runs) == 1 and runs[0]["_scores"] is None
+
+
+def test_load_model_runs_reports_a_dataset_without_results(tmp_path, capsys):
+    assert load_results.load_model_runs("missing", results_folder=str(tmp_path)) == {}
+    assert "No results found" in capsys.readouterr().out
+
+
+# ---------------------------------------------------------------------------
+# 5. report._select_run: thresholds are fitted only where the choice needs them
+# ---------------------------------------------------------------------------
+
+def _two_runs(tmp_path, synthetic_dataset):
+    """Load two runs of model M with calibration losses 0.5 and 0.1."""
+    for suffix, seed, loss in (("M_exp1.0", 1, 0.5), ("M_exp2.0", 2, 0.1)):
+        synthetic_dataset("ds_a", seed=seed, hp_suffix=suffix)
+        path = tmp_path / "ds_a" / f"{suffix}_results.json"
+        data = json.loads(path.read_text())
+        data["calibration_loss"] = loss
+        path.write_text(json.dumps(data))
+    return load_results.load_model_runs("ds_a", results_folder=str(tmp_path))["M"]
+
+
+def _count_fits(monkeypatch):
+    """Record the `methods` of every `fit.fit_blocks` call."""
+    calls = []
+    real = fit_mod.fit_blocks
+
+    def counting(*args, **kwargs):
+        calls.append(kwargs.get("methods", args[6] if len(args) > 6 else None))
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(fit_mod, "fit_blocks", counting)
+    return calls
+
+
+def test_select_run_by_calibration_loss_fits_no_threshold(tmp_path, monkeypatch, synthetic_dataset):
+    runs = _two_runs(tmp_path, synthetic_dataset)
+    calls = _count_fits(monkeypatch)
+
+    best = report._select_run("ds_a", "M", runs, ("calibration_loss",), "conformal", 0.01)
+
+    assert best["calibration_loss"] == 0.1
+    assert calls == []
+
+
+def test_select_run_by_a_threshold_metric_fits_only_that_method(tmp_path, monkeypatch, synthetic_dataset):
+    runs = _two_runs(tmp_path, synthetic_dataset)
+    calls = _count_fits(monkeypatch)
+
+    best = report._select_run("ds_a", "M", runs, ("F1",), "conformal", 0.01)
+
+    assert best is not None
+    assert calls == [("conformal",), ("conformal",)]
+    assert all(set(fit_mod.METHOD_BLOCKS) & set(r) == {"conformal"} for r in runs)
+
+
+def test_select_run_skips_runs_without_scores(tmp_path, synthetic_dataset):
+    runs = _two_runs(tmp_path, synthetic_dataset)
+    best_by_loss = min(runs, key=lambda r: r["calibration_loss"])
+    best_by_loss["_scores"] = None
+
+    best = report._select_run("ds_a", "M", runs, ("calibration_loss",), "conformal", 0.01)
+
+    assert best is not best_by_loss and best["calibration_loss"] == 0.5
+    for r in runs:
+        r["_scores"] = None
+    assert report._select_run("ds_a", "M", runs, ("calibration_loss",), "conformal", 0.01) is None
 
 
 # ---------------------------------------------------------------------------
