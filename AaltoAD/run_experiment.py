@@ -9,28 +9,23 @@ import pandas as pd
 import csv
 import json
 import importlib
-from typing import Dict, Tuple
+from typing import Dict
 from time import time
 from pprint import pprint
 
 import torch
 from tqdm import tqdm
 import numpy as np
-from sklearn.metrics import precision_recall_curve, confusion_matrix
 
 import AaltoAD
 from AaltoAD import models
 from AaltoAD import constants
-from AaltoAD import pot
 from AaltoAD import merlin
 from AaltoAD import diagnosis
 from AaltoAD import utils
-from AaltoAD.metrics.base import common_metrics, f1_metrics
-from AaltoAD.thresholds import conformal
 
 import tempfile
 import shutil
-import re
 
 
 def loss_stats(name, x):
@@ -49,47 +44,6 @@ def loss_stats(name, x):
         f"p90={pcts[2]:.6g} p99={pcts[3]:.6g} p99.9={pcts[4]:.6g} "
         f"min={float(x.min()):.6g} max={float(x.max()):.6g}"
     )
-
-
-def oracle_f1(scores, labels, expand_segments=True):
-    """Find the adjusted-F1-optimal threshold on the full time-ordered test series.
-
-    Sweeps every candidate threshold, applies `pot.adjust_predicts` (segment expansion
-    in time order), and returns the threshold that maximises adjusted F1 along with
-    its metrics. This is in-sample (uses test labels for both threshold selection and
-    evaluation) — a label leak intentional for an upper-bound diagnostic. POT itself
-    uses test labels via `adjust_predicts`, so oracle's leak is the same kind, just
-    more of it.
-
-    Held-out evaluation was attempted but the only honest way to do it requires
-    splitting that doesn't break segment adjacency, which is hard to do well when
-    attacks cluster in time. The simpler in-sample upper bound is what we want.
-
-    Returns a tuple of
-      - a dict with threshold, f1, precision, recall, fpr, ROC/AUC, and confusion-matrix
-            counts. Returns None if precision_recall_curve produced no thresholds.
-      - a numpy array of predictions corresponding to the optimal threshold.
-    """
-    # Segment expansion in adjust_predicts relies on scores and labels being
-    # in original time order.
-    scores = np.asarray(scores, dtype=float)
-    labels = np.asarray(labels, dtype=float)
-
-    # Use precision_recall_curve only to enumerate candidate thresholds.
-    _, _, thresholds = precision_recall_curve(labels, scores)
-    if len(thresholds) == 0:
-        return None
-
-    best_thr = float(thresholds[0])
-    best_f1 = -1.0
-    for thr in thresholds:
-        f1_thr = f1_metrics(scores, labels, float(thr), expand_segments)["F1"]
-        if f1_thr > best_f1:
-            best_f1 = f1_thr
-            best_thr = float(thr)
-
-    predictions = (scores > best_thr).astype(int)
-    return common_metrics(scores, labels, best_thr, expand_segments), predictions
 
 
 def _eval_segments(model, segments, optimizer, scheduler, n_features):
@@ -333,9 +287,6 @@ def run_experiment(
     less: bool = False,
     test: bool = False,
     retrain: bool = False,
-    run_oracle: bool = True,
-    run_pot: bool = True,
-    run_conformal: bool = True,
 ) -> Dict:
     """Run a single experiment with specified parameters.
 
@@ -348,18 +299,14 @@ def run_experiment(
             less (bool): Whether to train using less data
             test (bool): Test mode (skip training)
             retrain (bool): Force retrain
-            run_oracle (bool): Compute the oracle (best-F1) threshold metrics
-            run_pot (bool): Compute the POT threshold metrics
-            run_conformal (bool): Compute the conformal threshold metrics at
-                       constants.CONFORMAL_Q (needs calibration data)
 
     Reads multiple dataset splits from the dataset folder,
         train.npy: training data used to determine model weights and internal parameters
-            calib.npy: used to determine baseline prediction error and to calibrate the
-                       POT threshold. If not available, training data is used for POT, and
-                               worse performance can be expected.
-            test.npy:  test data containing anomalies, used to evaluate the model's
-                       predictions and compute metrics
+            calib.npy: baseline data; its prediction errors are written to
+                       *_calib_scores.csv, where the report fits the thresholds
+            test.npy:  test data containing anomalies; its prediction errors and
+                       labels are written to *_labels.csv, from which the report
+                       calculates the metrics
             labels.npy: binary labels for test data (0 for normal, 1 for anomaly)
             {train,calib,test}_lengths.npy: optional segment row counts. Each split is
                        windowed, trained and evaluated per segment. Train segments
@@ -544,34 +491,6 @@ def run_experiment(
     if testD is not None:
         loss_stats("test  loss (mean over feats)", lossFinal)
 
-    q = applied_hyperparams.get("q", 1e-5)
-    if run_oracle and testD is not None and labels is not None:
-        oracle_expanded, oracle_expanded_pred = oracle_f1(
-            lossFinal, labelsFinal, expand_segments=True
-        )
-        oracle, oracle_pred = oracle_f1(lossFinal, labelsFinal, expand_segments=False)
-        result["oracle"] = oracle
-        result["oracle_expanded"] = oracle_expanded
-
-    if run_conformal and calibD is not None and testD is not None and labels is not None:
-        conformal_thr = conformal.conformal_threshold(lossCfinal, constants.CONFORMAL_Q)
-        result["conformal"] = conformal.conformal_metrics(
-            lossFinal, labelsFinal, conformal_thr, False
-        )
-        result["conformal_expanded"] = conformal.conformal_metrics(
-            lossFinal, labelsFinal, conformal_thr, True
-        )
-
-    if run_pot and calibD is not None and testD is not None and labels is not None:
-        pot_expanded_result, pot_expanded_pred = pot.pot_eval(
-            lossCfinal, lossFinal, labelsFinal, q=q, expand_segments=True
-        )
-        pot_result, pot_pred = pot.pot_eval(
-            lossCfinal, lossFinal, labelsFinal, q=q, expand_segments=False
-        )
-        result["pot"] = pot_result
-        result["pot_expanded"] = pot_expanded_result
-
     if calibD is not None:
         result["calibration_loss"] = float(lossCfinal.mean())
 
@@ -599,12 +518,6 @@ def run_experiment(
         labels_df["ground_truth"] = labelsFinal
     if lossFinal is not None:
         labels_df["prediction_error"] = lossFinal
-    if lossFinal is not None:
-        labels_df["pot_label"] = pot_pred
-        if labelsFinal is not None:
-            labels_df["pot_expanded_label"] = pot_expanded_pred
-            labels_df["oracle_label"] = oracle_pred
-            labels_df["oracle_expanded_label"] = oracle_expanded_pred
     labels_csv_path = os.path.join(
         "results", dataset_name, f"{model_name}_exp{experiment_id}_labels.csv"
     )

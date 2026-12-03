@@ -88,32 +88,7 @@ def test_pot_metrics_nan_threshold_gives_all_nan_dict():
 
 
 # ---------------------------------------------------------------------------
-# 2. common_metrics equals run_experiment.oracle_f1's block
-# ---------------------------------------------------------------------------
-
-def test_oracle_metrics_matches_run_experiment_oracle_f1():
-    torch = pytest.importorskip('torch')
-    from AaltoAD import run_experiment
-
-    rng = np.random.default_rng(0)
-    scores = rng.random(40)
-    labels = np.zeros(40)
-    labels[10:15] = 1
-    labels[25:28] = 1
-
-    for expand in (False, True):
-        oracle_result, _ = run_experiment.oracle_f1(scores, labels, expand_segments=expand)
-        assert oracle_result is not None
-        got = common_metrics(scores, labels, oracle_result['threshold'], expand_segments=expand)
-        for k in oracle_result:
-            if k == 'P_latency' and oracle_result[k] is None:
-                assert got[k] is None
-            else:
-                assert got[k] == pytest.approx(oracle_result[k], nan_ok=True)
-
-
-# ---------------------------------------------------------------------------
-# 3. shared_oracle_threshold equals a brute-force sweep
+# 2. shared_oracle_threshold equals a brute-force sweep
 # ---------------------------------------------------------------------------
 
 def _brute_force_pooled_threshold(scores_list, labels_list, expand_segments):
@@ -162,24 +137,8 @@ def test_shared_oracle_threshold_matches_brute_force_sweep(expand_segments, synt
     assert got_thr == pytest.approx(expected_thr)
 
 
-def test_shared_oracle_threshold_single_dataset_matches_oracle_f1(synthetic_series):
-    torch = pytest.importorskip('torch')
-    from AaltoAD import run_experiment
-
-    scores, labels = synthetic_series(3)
-
-    for expand in (False, True):
-        oracle_result, _ = run_experiment.oracle_f1(scores, labels, expand_segments=expand)
-        assert oracle_result is not None
-
-        got_thr = oracle_mod.shared_oracle_threshold([scores], [labels], expand_segments=expand)
-        got = common_metrics(scores, labels, got_thr, expand_segments=expand)
-
-        assert got['F1'] == pytest.approx(oracle_result['F1'])
-
-
 # ---------------------------------------------------------------------------
-# 4. shared_threshold_blocks
+# 3. shared_threshold_blocks
 # ---------------------------------------------------------------------------
 
 def test_shared_threshold_blocks_identical_thresholds_and_summed_counts(tmp_path, monkeypatch, synthetic_dataset):
@@ -241,7 +200,7 @@ def test_shared_threshold_blocks_returns_none_when_csv_missing(tmp_path, monkeyp
 
 
 # ---------------------------------------------------------------------------
-# 5. load_results.load_results — threshold application
+# 4. load_results.load_results — threshold application
 # ---------------------------------------------------------------------------
 
 def test_each_dataset_is_fit_on_its_own_calibration(tmp_path, monkeypatch, synthetic_dataset):
@@ -266,29 +225,14 @@ def test_each_dataset_is_fit_on_its_own_calibration(tmp_path, monkeypatch, synth
 
 
 # ---------------------------------------------------------------------------
-# 6. Planned data flow: load_results returns metric blocks from the file when
-#    present, and calculates missing ones from the prediction errors.
+# 5. load_results calculates every metric block from the prediction errors
 # ---------------------------------------------------------------------------
 
-@pytest.mark.parametrize(
-    "method",
-    [
-        "pot",
-        "oracle",
-        pytest.param(
-            "conformal",
-            marks=pytest.mark.xfail(
-                strict=True,
-                reason="planned data flow: a conformal block present in the "
-                "file should be returned, not overwritten by the fitted one",
-            ),
-        ),
-    ],
-)
-def test_load_results_returns_metric_block_from_file_when_present(
+@pytest.mark.parametrize("method", ["pot", "oracle", "conformal"])
+def test_load_results_replaces_metric_block_from_file(
     tmp_path, monkeypatch, method, synthetic_dataset
 ):
-    """A metric block already present in the result file is returned as-is."""
+    """A metric block in the result file is ignored and calculated again."""
     monkeypatch.setattr(pot_fit, "SPOT", DummySPOT)
     synthetic_dataset("ds_a", seed=1)
     path = tmp_path / "ds_a" / "M_exp1.0_results.json"
@@ -299,36 +243,15 @@ def test_load_results_returns_metric_block_from_file_when_present(
 
     by_model = load_results.load_results("ds_a", results_folder=str(tmp_path))
 
-    assert by_model["M"][0][method] == block
+    assert by_model["M"][0][method]["threshold"] != 42.0
 
 
-@pytest.mark.parametrize(
-    "method",
-    [
-        pytest.param(
-            "pot",
-            marks=pytest.mark.xfail(
-                strict=True,
-                reason="planned data flow: a missing pot block should be "
-                "calculated at the top level, not only under 'shared'",
-            ),
-        ),
-        "conformal",
-        pytest.param(
-            "oracle",
-            marks=pytest.mark.xfail(
-                strict=True,
-                reason="planned data flow: a missing oracle block should be "
-                "calculated at the top level, not only under 'shared'",
-            ),
-        ),
-    ],
-)
-def test_load_results_calculates_metric_block_when_missing(
+@pytest.mark.parametrize("method", ["pot", "oracle", "conformal"])
+def test_load_results_calculates_metric_block(
     tmp_path, monkeypatch, method, synthetic_dataset
 ):
-    """A metric block absent from the result file is calculated from the
-    prediction errors, the threshold fitted from the calibration scores."""
+    """Each metric block is calculated from the prediction errors, the
+    threshold fitted from the calibration scores."""
     monkeypatch.setattr(pot_fit, "SPOT", DummySPOT)
     _, scores, labels, calib = synthetic_dataset("ds_a", seed=1)
 
@@ -348,6 +271,23 @@ def test_load_results_calculates_metric_block_when_missing(
     assert "F1" in result[method]
 
 
+def test_load_results_leaves_unfitted_results_without_file_blocks(
+    tmp_path, monkeypatch, synthetic_dataset
+):
+    """A result whose scores cannot be loaded keeps no metric block from its file."""
+    monkeypatch.setattr(pot_fit, "SPOT", DummySPOT)
+    synthetic_dataset("ds_a", seed=1)
+    os.remove(str(tmp_path / "ds_a" / "M_exp1.0_calib_scores.csv"))
+    path = tmp_path / "ds_a" / "M_exp1.0_results.json"
+    data = json.loads(path.read_text())
+    data["pot"] = {"threshold": 42.0, "F1": 0.123}
+    path.write_text(json.dumps(data))
+
+    by_model = load_results.load_results("ds_a", results_folder=str(tmp_path))
+
+    assert not any(name in by_model["M"][0] for name in shared_mod.METHOD_BLOCKS)
+
+
 def test_group_configurations_groups_by_model_and_key_and_picks_best():
     r1 = {"applied_hyperparameters": {"a": 1}, "calibration_loss": 0.5}
     r2 = {"applied_hyperparameters": {"a": 1}, "calibration_loss": 0.1}
@@ -361,16 +301,16 @@ def test_group_configurations_groups_by_model_and_key_and_picks_best():
     assert groups[("M", key(r3))] == {"d2": r3}
 
 
-def test_apply_blocks_stores_shared_blocks_and_keeps_local():
-    r = {"pot": 1, "oracle": 2}
+def test_apply_blocks_replaces_the_top_level_blocks():
+    r = {"pot": 1, "oracle": 2, "calibration_loss": 0.5}
     blocks = {"d": {"pot": "p", "pot_expanded": "pe", "oracle": "o", "oracle_expanded": "oe"}}
     shared_mod.apply_blocks({"d": r}, blocks)
-    assert r["pot"] == 1 and r["oracle"] == 2 and r["shared_threshold"] is True
-    assert r["shared"] == {"pot": "p", "pot_expanded": "pe", "oracle": "o", "oracle_expanded": "oe"}
+    assert r == {"pot": "p", "pot_expanded": "pe", "oracle": "o", "oracle_expanded": "oe",
+                 "calibration_loss": 0.5}
 
 
 # ---------------------------------------------------------------------------
-# 7. thresholds.conformal
+# 6. thresholds.conformal
 # ---------------------------------------------------------------------------
 
 

@@ -150,11 +150,10 @@ def test_append_benchmark_row_handles_missing_values(tmp_path):
 @patch('AaltoAD.utils.load_dataset')
 @patch('AaltoAD.utils.convert_to_windows')
 @patch('AaltoAD.utils.load_timestamps')
-@patch('AaltoAD.pot.pot_eval')
 @patch('AaltoAD.diagnosis.hit_att')
 @patch('AaltoAD.diagnosis.ndcg')
 @patch('AaltoAD.utils.get_git_hash')
-def test_run_experiment_basic(mock_git_hash, mock_ndcg, mock_hit_att, mock_pot_eval,
+def test_run_experiment_basic(mock_git_hash, mock_ndcg, mock_hit_att,
                                mock_load_timestamps, mock_convert_to_windows, mock_load_dataset, mock_load_model, tmp_path, monkeypatch):
     """Test run_experiment function with mocked models."""
     monkeypatch.chdir(tmp_path)
@@ -179,7 +178,7 @@ def test_run_experiment_basic(mock_git_hash, mock_ndcg, mock_hit_att, mock_pot_e
     train_data = torch.randn(100, 5).numpy()
     test_data = torch.randn(50, 5).numpy()
     labels = np.random.randint(0, 2, (50, 5))
-    # POT needs a calibration set; without one it does not run.
+    # The calibration scores are written for the report's threshold fitting.
     calib_data = torch.randn(100, 5).numpy()
 
     mock_load_dataset.return_value = (train_data, test_data, labels, calib_data)
@@ -199,29 +198,29 @@ def test_run_experiment_basic(mock_git_hash, mock_ndcg, mock_hit_att, mock_pot_e
         (np.random.rand(90, 5), np.random.rand(90, 5)),   # calib loss
     ])
 
-    # Mock pot_eval to return result and predictions (per-feature loop + 2 final calls)
-    mock_pot_result = {'precision': 0.85, 'recall': 0.90, 'ROC/AUC': 0.95, 'F1': 0.87}
-    mock_pot_eval.return_value = (mock_pot_result, np.random.rand(40))
-
     mock_hit_att.return_value = {'hit_rate': 0.80}
     mock_ndcg.return_value = {'ndcg': 0.75}
 
     # Run experiment in test mode (no training)
     result = run_experiment.run_experiment('TranAD', 'TOL', test=True)
 
-    # Verify nested results schema
-    assert result['pot']['precision'] == 0.85
-    assert result['pot']['F1'] == 0.87
+    # The main run calculates no threshold metrics; the report does.
+    for block in ('pot', 'pot_expanded', 'oracle', 'oracle_expanded',
+                  'conformal', 'conformal_expanded'):
+        assert block not in result
     assert result['hit_rate'] == 0.80
     assert result['ndcg'] == 0.75
     assert result['git_hash'] == 'abc123'
     assert result['model'] == 'TranAD'
     assert result['dataset'] == 'TOL'
-    assert 'oracle' in result
 
     # Verify results file was created
     results_file = tmp_path / 'results' / 'TOL' / 'TranAD_results.json'
     assert results_file.exists()
+
+    # The labels CSV holds the scores and labels, no threshold predictions.
+    labels_csv = pd.read_csv(tmp_path / 'results' / 'TOL' / 'TranAD_expNone_labels.csv')
+    assert list(labels_csv.columns) == ['timestamp', 'ground_truth', 'prediction_error']
 
 
 @patch('AaltoAD.run_experiment.load_model')
@@ -229,11 +228,10 @@ def test_run_experiment_basic(mock_git_hash, mock_ndcg, mock_hit_att, mock_pot_e
 @patch('AaltoAD.utils.convert_to_windows')
 @patch('AaltoAD.utils.load_timestamps')
 @patch('AaltoAD.run_experiment.save_model')
-@patch('AaltoAD.pot.pot_eval')
 @patch('AaltoAD.diagnosis.hit_att')
 @patch('AaltoAD.diagnosis.ndcg')
 @patch('AaltoAD.utils.get_git_hash')
-def test_run_experiment_withtrain_steping(mock_git_hash, mock_ndcg, mock_hit_att, mock_pot_eval,
+def test_run_experiment_withtrain_steping(mock_git_hash, mock_ndcg, mock_hit_att,
                                       mock_save_model, mock_load_timestamps,
                                       mock_convert_to_windows, mock_load_dataset, mock_load_model, tmp_path, monkeypatch):
     """Test run_experiment with training enabled."""
@@ -260,7 +258,7 @@ def test_run_experiment_withtrain_steping(mock_git_hash, mock_ndcg, mock_hit_att
     train_data = torch.randn(100, 5).numpy()
     test_data = torch.randn(50, 5).numpy()
     labels = np.random.randint(0, 2, (50, 5))
-    # POT needs a calibration set; without one it does not run.
+    # The calibration scores are written for the report's threshold fitting.
     calib_data = torch.randn(100, 5).numpy()
 
     mock_load_dataset.return_value = (train_data, test_data, labels, calib_data)
@@ -280,9 +278,6 @@ def test_run_experiment_withtrain_steping(mock_git_hash, mock_ndcg, mock_hit_att
         np.random.rand(len(segment), 5), np.random.rand(len(segment), 5)
     ))
 
-    mock_pot_result = {'precision': 0.88, 'recall': 0.92, 'ROC/AUC': 0.96, 'F1': 0.90}
-    mock_pot_eval.return_value = (mock_pot_result, np.random.rand(40))
-
     mock_hit_att.return_value = {'hit_rate': 0.85}
     mock_ndcg.return_value = {'ndcg': 0.78}
 
@@ -293,8 +288,8 @@ def test_run_experiment_withtrain_steping(mock_git_hash, mock_ndcg, mock_hit_att
     assert mock_model.train_step.call_count >= 5  # at least 5 training epochs
     assert mock_save_model.called
 
-    # Verify nested results schema
-    assert result['pot']['precision'] == 0.88
+    # Verify results schema
+    assert 'pot' not in result
     assert result['git_hash'] == 'def456'
     assert result['applied_hyperparameters'] == {'lr': 0.001}
 
@@ -329,11 +324,10 @@ def test_run_experiment_merlin(mock_append, mock_load_dataset, mock_run_merlin, 
 @patch('AaltoAD.utils.load_dataset')
 @patch('AaltoAD.utils.convert_to_windows')
 @patch('AaltoAD.utils.load_timestamps')
-@patch('AaltoAD.pot.pot_eval')
 @patch('AaltoAD.diagnosis.hit_att')
 @patch('AaltoAD.diagnosis.ndcg')
 @patch('AaltoAD.utils.get_git_hash')
-def test_run_experiment_with_experiment_index(mock_git_hash, mock_ndcg, mock_hit_att, mock_pot_eval,
+def test_run_experiment_with_experiment_index(mock_git_hash, mock_ndcg, mock_hit_att,
                                               mock_load_timestamps, mock_convert_to_windows, mock_load_dataset, mock_load_model,
                                               tmp_path, monkeypatch):
     """Test run_experiment with experiment_index parameter."""
@@ -351,7 +345,7 @@ def test_run_experiment_with_experiment_index(mock_git_hash, mock_ndcg, mock_hit
     train_data = torch.randn(100, 5).numpy()
     test_data = torch.randn(50, 5).numpy()
     labels = np.random.randint(0, 2, (50, 5))
-    # POT needs a calibration set; without one it does not run.
+    # The calibration scores are written for the report's threshold fitting.
     calib_data = torch.randn(100, 5).numpy()
     mock_load_dataset.return_value = (train_data, test_data, labels, calib_data)
 
@@ -368,8 +362,6 @@ def test_run_experiment_with_experiment_index(mock_git_hash, mock_ndcg, mock_hit
         (np.random.rand(90, 5), np.random.rand(90, 5)),   # calib loss
     ])
 
-    mock_pot_result = {'precision': 0.85, 'recall': 0.90, 'ROC/AUC': 0.95, 'F1': 0.87}
-    mock_pot_eval.return_value = (mock_pot_result, np.random.rand(40))
     mock_hit_att.return_value = {'hit_rate': 0.80}
     mock_ndcg.return_value = {'ndcg': 0.75}
 

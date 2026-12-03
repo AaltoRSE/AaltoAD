@@ -47,17 +47,21 @@ def _load_dataset(dataset, results_folder):
 
 
 def _fit_threshold_blocks(by_dataset, conformal_q=constants.CONFORMAL_Q):
-    """Fit and attach threshold blocks over the given datasets, pooling their calibration.
+    """Fit the threshold blocks of every result and attach them, in place.
 
-    Only configurations (model + hyperparameters) with a run in every dataset
-    are processed; per dataset the lowest-``calibration_loss`` run represents
-    the configuration. Each processed result gets its shared blocks under
-    ``result["shared"]`` and ``shared_threshold = True``; the local pot/oracle
-    blocks stay untouched and remain what per-dataset tables show, while the
-    conformal blocks, which have no local counterpart, are written to the top
-    level as well (see ``shared.apply_blocks``). POT uses each configuration's
-    swept ``q``; the conformal threshold uses `conformal_q`.
+    Every metric block is calculated here: the `shared.METHOD_BLOCKS` read
+    from the results JSONs are removed first. Only configurations (model +
+    hyperparameters) with a run in every dataset are processed; per dataset
+    the lowest-``calibration_loss`` run represents the configuration and gets
+    the blocks (see ``shared.apply_blocks``). Other results are left without
+    blocks. POT uses each configuration's swept ``q``; the conformal threshold
+    uses `conformal_q`.
     """
+    for by_model in by_dataset.values():
+        for results in by_model.values():
+            for r in results:
+                for name in shared.METHOD_BLOCKS:
+                    r.pop(name, None)
 
     datasets = list(by_dataset)
     groups = shared.group_configurations(

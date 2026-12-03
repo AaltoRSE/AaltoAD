@@ -5,6 +5,17 @@ import numpy as np
 from AaltoAD.metrics import common_metrics
 from AaltoAD.thresholds import conformal, oracle, pot_fit, scores
 
+# The metric blocks the report fits, one per threshold method and variant.
+METHOD_BLOCKS = (
+    "conformal",
+    "conformal_expanded",
+    "pot",
+    "pot_expanded",
+    "oracle",
+    "oracle_expanded",
+)
+
+
 def _to_jsonable(value):
     """Recursively convert numpy scalar/array values inside `value` to native Python types."""
     if isinstance(value, dict):
@@ -102,35 +113,13 @@ def group_configurations(by_dataset, hp_key, pick_best):
     return groups
 
 
-METHOD_BLOCKS = (
-    "conformal",
-    "conformal_expanded",
-    "pot",
-    "pot_expanded",
-    "oracle",
-    "oracle_expanded",
-)
-
-# A conformal threshold is defined by the calibration sample it is fitted on,
-# and the report fits it on the pooled calibration of every dataset it covers.
-# There is therefore no meaningful per-dataset conformal block to preserve: the
-# shared fit *is* the conformal result, so it is also written to the top level,
-# where --threshold-method conformal reads it.
-SHARED_ONLY_BLOCKS = ("conformal", "conformal_expanded")
-
-
 def apply_blocks(results_by_dataset, blocks):
-    """Store the shared blocks under ``result["shared"]`` and mark the result.
+    """Write each dataset's fitted `METHOD_BLOCKS` to the top level of its result.
 
-    The local (per-dataset) pot/oracle blocks stay in place.
-    `SHARED_ONLY_BLOCKS` are additionally written to the top level, since they
-    have no local counterpart.
+    Blocks already in the result, such as ones read from its results JSON,
+    are replaced.
     """
     for ds, r in results_by_dataset.items():
-        r["shared"] = {
-            name: blocks[ds][name] for name in METHOD_BLOCKS if name in blocks[ds]
-        }
-        r["shared_threshold"] = True
-        for name in SHARED_ONLY_BLOCKS:
+        for name in METHOD_BLOCKS:
             if name in blocks[ds]:
                 r[name] = blocks[ds][name]
