@@ -105,7 +105,8 @@ def _select_run(dataset, model, runs, selection_metric, threshold_method, confor
     Only runs with scores (``_scores``) are candidates. A selection metric
     made of top-level values such as ``calibration_loss`` needs no
     thresholds; otherwise the `threshold_method` block is calculated for
-    every candidate before ranking.
+    every candidate before ranking. The scores of the other runs are dropped
+    (``_scores`` set to None), since nothing after the selection uses them.
     """
     candidates = [r for r in runs if r.get("_scores") is not None]
     if not candidates:
@@ -113,7 +114,11 @@ def _select_run(dataset, model, runs, selection_metric, threshold_method, confor
     if not all(name in metrics.TOP_LEVEL_METRICS for name in selection_metric):
         for run in candidates:
             _fit(dataset, model, run, conformal_q, (threshold_method,))
-    return metrics.best_result(candidates, selection_metric, threshold_method)
+    best = metrics.best_result(candidates, selection_metric, threshold_method)
+    for run in candidates:
+        if run is not best:
+            run["_scores"] = None
+    return best
 
 
 def _order_models(

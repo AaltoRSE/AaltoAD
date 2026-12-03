@@ -229,6 +229,9 @@ def test_select_run_by_calibration_loss_fits_no_threshold(tmp_path, monkeypatch,
 
     assert best["calibration_loss"] == 0.1
     assert calls == []
+    # Only the chosen run keeps its scores.
+    assert [r["_scores"] is not None for r in runs].count(True) == 1
+    assert best["_scores"] is not None
 
 
 def test_select_run_by_a_threshold_metric_fits_only_that_method(tmp_path, monkeypatch, synthetic_dataset):
