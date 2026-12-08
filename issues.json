@@ -44,8 +44,8 @@
   {
     "id": 18,
     "title": "Move count-based metric calculations into the metrics module",
-    "description": "Rates recomputed from summed confusion counts (no alarms involved) are implemented outside AaltoAD/metrics with different F1 conventions: thresholds.pooled._pooled_block (P/R/F1/fpr, zero-guard, keeps key case), report.metrics._pooled_f1 (exact 2tp/(2tp+fp+fn)), report.metrics.detected and detection_rate (alarm count/rate from upper-case POT counts only), the vectorised F1 in thresholds.oracle.shared_oracle_threshold (exact formula, now '>' via searchsorted side='right'), and utils.getresults2 (legacy TranAD helper, averages P/R then computes f1*; only used by tests/test_utils.py). Add a rates-from-counts function to the metrics module, which metrics.base._f1_from_predictions (epsilon 1e-5) can also use, and move these onto it. Alarm-based calculations (oracle_f1 final block, oracle_metrics, pot_fit.pot_metrics, merlin.get_result, pot.calc_seq, calc_point2point, thresholds.utils.prediction_metrics) are a separate step: replace them with metrics.common_metrics.",
-    "refs": ["AaltoAD/thresholds/pooled.py:20", "AaltoAD/report/metrics.py:120", "AaltoAD/report/metrics.py:259", "AaltoAD/report/metrics.py:274", "AaltoAD/thresholds/oracle.py:149", "AaltoAD/utils.py:68", "AaltoAD/metrics/base.py:32"]
+    "description": "Rates recomputed from summed confusion counts (no alarms involved) are implemented outside AaltoAD/metrics with different F1 conventions: report.metrics.detected and detection_rate (alarm count/rate from upper-case POT counts only), the vectorised F1 in thresholds.oracle.oracle_threshold (exact 2tp/(2tp+fp+fn), '>' via searchsorted side='right'), and utils.getresults2 (legacy TranAD helper, averages P/R then computes f1*; only used by tests/test_utils.py). Add a rates-from-counts function to the metrics module, which metrics.base._f1_from_predictions (epsilon 1e-5) can also use, and move these onto it. Alarm-based calculations (merlin.get_result, pot.calc_seq, thresholds.point_adjust.calc_point2point, thresholds.utils.prediction_metrics) are a separate step: replace them with metrics.common_metrics.",
+    "refs": ["AaltoAD/report/metrics.py:169", "AaltoAD/report/metrics.py:184", "AaltoAD/thresholds/oracle.py:105", "AaltoAD/utils.py:39", "AaltoAD/metrics/base.py:32"]
   },
   {
     "id": 19,
@@ -72,12 +72,6 @@
     "refs": ["AaltoAD/preprocessing/nettraffic.py", "AaltoAD/models/stagnn.py", "AaltoAD/models/gdn.py", "AaltoAD/models/mtad_gat.py"]
   },
   {
-    "id": 23,
-    "title": "Threshold method switches in the experiments JSON",
-    "description": "This is about the experiments JSON files. run_experiment has run_oracle, run_pot and run_conformal keyword arguments (default True); nothing passes them yet (run_all, worker, experiments JSON). Related problems to fix with it: with run_pot=False or run_oracle=False the labels CSV code raises NameError (pot_pred, pot_expanded_pred, oracle_pred, oracle_expanded_pred are undefined); there is no conformal_label column in the labels CSV; append_benchmark_row writes no conformal columns; the report's shared.apply_blocks overwrites the runtime conformal blocks at the top level.",
-    "refs": ["AaltoAD/run_experiment.py", "AaltoAD/thresholds/shared.py:213"]
-  },
-  {
     "id": 24,
     "title": "Tests for the dataspec preprocessing",
     "description": "Nothing covers the new nettraffic path: _cut_segments (anomaly clipping, skip segments, the end-of-CSV check), add_grouped_columns (ranking over train segments, 'other'), _aggregate_segment (aggregations incl. entropy, column 'any', fixed columns and zero fill) and the per-partition stacking of features, labels and lengths.",
@@ -86,20 +80,20 @@
   {
     "id": 25,
     "title": "Stale docs after the dataspec change",
-    "description": "The last sentence of load_nettraffic's docstring still describes the old features (top_K IPs, port entropy, mean temperature) and the interval parameter. The first line of _load_and_prepare's docstring overstates column detection. DATASPEC_STEPS.md marks only step 1 done. README.md and doc/DATA_FORMAT_GUIDE.md may still mention the removed --interval, --temperature, --bytes and --port-entropy options.",
-    "refs": ["AaltoAD/preprocessing/nettraffic.py", "DATASPEC_STEPS.md", "README.md", "doc/DATA_FORMAT_GUIDE.md"]
+    "description": "The last sentence of load_nettraffic's docstring still describes the old features (top_K IPs, port entropy, mean temperature) and the interval parameter. The first line of _load_and_prepare's docstring overstates column detection. README.md and doc/DATA_FORMAT_GUIDE.md may still mention the removed --interval, --temperature, --bytes and --port-entropy options.",
+    "refs": ["AaltoAD/preprocessing/nettraffic.py", "README.md", "doc/DATA_FORMAT_GUIDE.md"]
   },
   {
     "id": 26,
     "title": "Split main.py and install entry points",
-    "description": "Everything runs through main.py or preprocess.py, and main.py combines training and reporting. Make console entry points installed with the library (pyproject.toml). The number of commands is not settled; probably two: one for the heavy processing (preprocessing and training, see issue 28) and one for reporting, which runs locally on a smaller system (see issue 30 on where metrics are computed). Overlaps with issues 28, 29 and 30.",
+    "description": "Everything runs through main.py or preprocess.py, and main.py combines training and reporting. Make console entry points installed with the library (pyproject.toml). The number of commands is not settled; probably two: one for the heavy processing (preprocessing and training, see issue 28) and one for reporting, which runs locally on a smaller system and calculates all thresholds and metrics from the saved prediction errors. Overlaps with issues 28 and 29.",
     "refs": ["main.py", "preprocess.py", "pyproject.toml"]
   },
   {
     "id": 27,
     "title": "Option to smooth prediction errors with a rolling mean before metrics",
-    "description": "User request: an option to smooth the prediction errors (anomaly scores) with a rolling mean before thresholds and metrics are computed. Open points: window size option and its default (off); trailing (causal) or centered window; smoothing must not cross segment boundaries; calibration scores must be smoothed the same way so the thresholds are fitted on smoothed scores; the threshold cache under results/_shared_thresholds/ must include the window in its key. Where it is implemented depends on issue 30 (metrics are currently computed both in the main run and in reporting); if reporting owns the metrics, smoothing can be a reporting option and needs no retraining.",
-    "refs": ["AaltoAD/run_experiment.py", "AaltoAD/report/load_results.py", "AaltoAD/thresholds/shared.py"]
+    "description": "User request: a report option to smooth the prediction errors with a rolling mean before model selection, thresholds, metrics and plots. Decided: option --smooth-window in the parser, default 1 (off); centred window with np.convolve(x, np.ones(w)/w, mode='valid') on the test and calibration errors, applied in load_results.load_model_runs right after the scores are loaded; labels and timestamps are trimmed by (w-1)//2 at the start and w//2 at the end; segment boundaries are ignored for now (issue 31). Tests and docstrings go with the change.",
+    "refs": ["AaltoAD/parser.py", "AaltoAD/report/report.py", "AaltoAD/report/load_results.py"]
   },
   {
     "id": 28,
@@ -114,21 +108,15 @@
     "refs": ["preprocess.py", "AaltoAD/preprocessing/", "AaltoAD/constants.py"]
   },
   {
-    "id": 30,
-    "title": "Decide where metrics are computed: main run or reporting",
-    "description": "Reporting is the part that runs locally on a smaller system, but metrics are computed in both places: run_experiment computes POT, oracle and conformal metrics during the main run and writes them to the results JSON and benchmark CSV, and the report loads the results and fits the thresholds again (load_results._apply_thresholds, shared blocks next to the local pot/oracle blocks). Decide which side owns the metrics; one option is that the main run only saves scores and losses and reporting computes all thresholds and metrics. Affects issue 27 (smoothing), issue 23 (threshold switches) and issue 18 (metric calculations), and issue 26 (splitting main.py).",
-    "refs": ["AaltoAD/run_experiment.py", "AaltoAD/report/load_results.py", "AaltoAD/thresholds/shared.py"]
-  },
-  {
     "id": 31,
     "title": "Respect segment boundaries when smoothing prediction errors",
     "description": "The rolling-mean smoothing (issue 27) treats the concatenated test set, and the calibration set, as one series, so the window runs across segment boundaries and mixes the end of one segment with the start of the next. Smoothing should restart in each segment. The segment lengths are in processed/<dataset>/test_lengths.npy, which may not exist on the reporting machine, and windowed models drop the first n_window rows of each segment, so the lengths in that file do not match the rows of *_labels.csv.",
-    "refs": ["AaltoAD/thresholds/shared.py", "AaltoAD/report/plot.py:109"]
+    "refs": ["AaltoAD/report/load_results.py"]
   },
   {
     "id": 32,
     "title": "Rename *_labels.csv to describe its contents",
-    "description": "*_calib_scores.csv holds the prediction errors of the calibration set (its labels are always false, so they are not written). *_labels.csv holds the prediction errors of the test set together with the ground-truth labels, the timestamps and the run's pot_label and oracle predictions; the name only describes the labels. The report needs the test prediction errors and labels; the other columns are extra. Renaming touches the writer in run_experiment, thresholds/scores.py, report/plot.py and existing result files.",
-    "refs": ["AaltoAD/run_experiment.py:608", "AaltoAD/thresholds/scores.py", "AaltoAD/report/plot.py:198", "AaltoAD/report/plot.py:302"]
+    "description": "*_calib_scores.csv holds the prediction errors of the calibration set (its labels are always false, so they are not written). *_labels.csv holds the prediction errors of the test set together with the ground-truth labels and the timestamps; the name only describes the labels. Renaming touches the writer in run_experiment, thresholds/scores.py and existing result files.",
+    "refs": ["AaltoAD/run_experiment.py:522", "AaltoAD/thresholds/scores.py"]
   }
 ]
