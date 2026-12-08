@@ -209,7 +209,7 @@ def test_load_model_runs_smooths_errors_and_trims_labels(tmp_path, synthetic_dat
     assert sc["timestamps"].tolist() == list(range(start, start + n))
 
 
-def test_load_model_runs_drops_scores_shorter_than_the_window(tmp_path, synthetic_dataset):
+def test_load_model_runs_drops_scores_shorter_than_the_window(tmp_path, synthetic_dataset, capsys):
     _, scores, _, _ = synthetic_dataset("ds_a", seed=1)
 
     run = load_results.load_model_runs(
@@ -217,6 +217,7 @@ def test_load_model_runs_drops_scores_shorter_than_the_window(tmp_path, syntheti
     )["M"][0]
 
     assert run["_scores"] is None
+    assert capsys.readouterr().out.count("Warning: some M runs") == 1
 
 
 def test_load_model_runs_reports_a_dataset_without_results(tmp_path, capsys):

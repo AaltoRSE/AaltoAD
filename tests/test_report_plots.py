@@ -247,3 +247,21 @@ def test_plots_draw_from_the_loaded_scores_without_the_csvs(tmp_path, synthetic_
 
     assert overlay.exists()
     assert (tmp_path / "plots" / "M.png").exists()
+
+
+def test_model_grid_shrinks_each_plot_and_skips_missing_ones(tmp_path):
+    from PIL import Image
+
+    for name, size in (("A", (400, 200)), ("B", (400, 200)), ("C", (200, 200))):
+        Image.new("RGB", size, "red").save(tmp_path / f"{name}.png")
+
+    plot.generate_model_grid(
+        str(tmp_path), ["A", "missing", "B", "C"], ncols=2, cell_width=100
+    )
+
+    with Image.open(tmp_path / plot.MODEL_GRID_FILE) as grid:
+        # Rows: A and B (50 px high at 100 px wide), then C (100 px high).
+        assert grid.size == (200, 150)
+        assert grid.getpixel((50, 25)) == (255, 0, 0)
+        # Right of C, in the second row, is the white background.
+        assert grid.getpixel((150, 100)) == (255, 255, 255)

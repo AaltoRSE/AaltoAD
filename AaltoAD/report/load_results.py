@@ -59,7 +59,8 @@ def load_model_runs(dataset, results_folder="results", smooth_window=1):
     Each result dict gets ``_source_path`` (its JSON file) and ``_scores``:
     the dict returned by `scores.load_run_scores`, with the prediction errors
     smoothed when `smooth_window` is above 1, or None when the run's score
-    CSVs are missing or unreadable, or a series is shorter than the window.
+    CSVs are missing or unreadable, or a series is shorter than the window
+    (printed as one warning per model).
     The metric blocks in the JSON (`fit.METHOD_BLOCKS`) are removed, since
     the report calculates them.
 
@@ -77,15 +78,24 @@ def load_model_runs(dataset, results_folder="results", smooth_window=1):
     """
     pattern = os.path.join(results_folder, dataset, "*_results.json")
     by_model = {}
+    too_short = set()
     for path in glob(pattern):
         with open(path) as f:
             data = json.load(f)
         data["_source_path"] = path
         for name in fit.METHOD_BLOCKS:
             data.pop(name, None)
+        model = data.get("model", "unknown")
         sc = scores.load_run_scores(data)
         data["_scores"] = None if sc is None else _smooth_scores(sc, smooth_window)
-        by_model.setdefault(data.get("model", "unknown"), []).append(data)
+        if sc is not None and data["_scores"] is None:
+            too_short.add(model)
+        by_model.setdefault(model, []).append(data)
+    for model in sorted(too_short):
+        print(
+            f"Warning: some {model} runs have fewer prediction errors than the "
+            f"smoothing window ({smooth_window}); they are left out."
+        )
     if not by_model:
         print(f'No results found for dataset "{dataset}" in {results_folder}/')
     return by_model

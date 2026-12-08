@@ -23,10 +23,11 @@ DEFAULT_PLOT_MODELS = constants.PLOT_MODELS
 PLOT_VALUE_CLIP = 2.0
 
 
-# Combined image of every per-model plot, written into the plots folder, and
-# how many plots it sets per row.
+# Combined image of every per-model plot, written into the plots folder, how
+# many plots it sets per row and how wide each plot is in it (pixels).
 MODEL_GRID_FILE = "all_models.png"
 MODEL_GRID_COLUMNS = 3
+MODEL_GRID_CELL_WIDTH = 1000
 
 
 PLOT_Y_TOP = 2.2
@@ -318,8 +319,12 @@ def generate_model_plots(
         style.save_png(fig, out_path)
 
 
-def generate_model_grid(output_dir, models, ncols=MODEL_GRID_COLUMNS):
+def generate_model_grid(output_dir, models, ncols=MODEL_GRID_COLUMNS,
+                        cell_width=MODEL_GRID_CELL_WIDTH):
     """Combine the per-model PNGs in `output_dir` into one grid image.
+
+    Each PNG is read, shrunk to `cell_width` pixels wide and pasted into the
+    grid one at a time, so only one full-size plot is in memory at once.
 
     Args:
         output_dir: Folder holding ``<model>.png`` files from
@@ -328,30 +333,31 @@ def generate_model_grid(output_dir, models, ncols=MODEL_GRID_COLUMNS):
         models: Model names in the order the grid shows them, row by row;
             names without a PNG are skipped.
         ncols: Number of plots per grid row.
+        cell_width: Width in pixels of each plot in the grid.
     """
-    import matplotlib.pyplot as plt
+    from PIL import Image
 
     paths = [os.path.join(output_dir, f"{m}.png") for m in models]
     paths = [p for p in paths if os.path.exists(p)]
     if not paths:
         return
-    images = [plt.imread(p) for p in paths]
-    ncols = min(ncols, len(images))
-    nrows = math.ceil(len(images) / ncols)
-    height, width = images[0].shape[:2]
-    scale = 6 / width
-    fig, axes = plt.subplots(
-        nrows,
-        ncols,
-        figsize=(6 * ncols, height * scale * nrows),
-        squeeze=False,
-    )
-    for ax in axes.flat:
-        ax.axis("off")
-    for ax, image in zip(axes.flat, images):
-        ax.imshow(image)
-    fig.subplots_adjust(wspace=0.02, hspace=0.02)
-    style.save_png(fig, os.path.join(output_dir, MODEL_GRID_FILE))
+    # Opening reads only the header, which is enough to size the grid.
+    heights = []
+    for p in paths:
+        with Image.open(p) as image:
+            heights.append(round(image.height * cell_width / image.width))
+    ncols = min(ncols, len(paths))
+    nrows = math.ceil(len(paths) / ncols)
+    row_heights = [max(heights[r * ncols:(r + 1) * ncols]) for r in range(nrows)]
+    grid = Image.new("RGB", (cell_width * ncols, sum(row_heights)), "white")
+    for i, (p, h) in enumerate(zip(paths, heights)):
+        row, col = divmod(i, ncols)
+        with Image.open(p) as image:
+            cell = image.convert("RGB").resize((cell_width, h), Image.LANCZOS)
+        grid.paste(cell, (col * cell_width, sum(row_heights[:row])))
+    out_path = os.path.join(output_dir, MODEL_GRID_FILE)
+    grid.save(out_path)
+    print(f"Plot written to {out_path}")
 
 
 def _model_order_path(dataset):
