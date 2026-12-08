@@ -32,7 +32,9 @@ def generate_report(args, results_folder="results"):
     selects each model's run (see `_select_run`); all metric blocks are then
     calculated for the selected runs only. `args.model_order`, in the same form, orders the
     models in every table and plot. `args.conformal_q` is the false alarm rate
-    the conformal threshold targets, and `args.downsample`/`args.downsample_window`
+    the conformal threshold targets. `args.smooth_window` is the rolling-mean
+    window applied to the prediction errors when they are loaded (see
+    `load_results.load_model_runs`). `args.downsample`/`args.downsample_window`
     decide how plotted series are reduced, `args.table_columns` which columns
     the LaTeX summary shows and `args.table_blocks` how many models it sets
     side by side.
@@ -49,7 +51,9 @@ def generate_report(args, results_folder="results"):
     table_blocks = args.table_blocks
 
     dataset = args.dataset
-    by_model = load_results.load_model_runs(dataset, results_folder)
+    by_model = load_results.load_model_runs(
+        dataset, results_folder, smooth_window=args.smooth_window
+    )
     if not by_model:
         return
 

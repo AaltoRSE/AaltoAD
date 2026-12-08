@@ -1,28 +1,75 @@
 """Loading of one dataset's sweep results for the report pipeline.
 
 `load_model_runs` reads every ``*_results.json`` of a dataset together with
-the prediction errors and labels in its score CSVs, once, so that model
-selection, metric calculation and plotting all work on the same values.
+the prediction errors and labels in its score CSVs, once, and optionally
+smooths the prediction errors, so that model selection, metric calculation
+and plotting all work on the same values.
 """
 
 import json
 import os
 from glob import glob
 
+import numpy as np
+
 from AaltoAD.thresholds import scores, fit
 
 
-def load_model_runs(dataset, results_folder="results"):
+def _rolling_mean(values, window):
+    """Centred rolling mean of `values`, keeping only full windows.
+
+    The result is ``window - 1`` steps shorter than `values`: ``(window-1)//2``
+    steps are lost at the start and ``window//2`` at the end.
+    """
+    return np.convolve(values, np.ones(window) / window, mode="valid")
+
+
+def _smooth_scores(sc, window):
+    """Smooth the prediction errors of one run's scores dict.
+
+    `calib` and `test` are replaced by their rolling means (`_rolling_mean`),
+    and `labels` and `timestamps` are trimmed to match the smoothed test
+    errors. Segment boundaries are ignored: the window runs across them.
+
+    Args:
+        sc: The dict returned by `scores.load_run_scores`.
+        window: Rolling-mean window in steps; 1 leaves the scores unchanged.
+
+    Returns:
+        The smoothed scores dict, or None when the calibration or test series
+        is shorter than the window.
+    """
+    if window <= 1:
+        return sc
+    if len(sc["calib"]) < window or len(sc["test"]) < window:
+        return None
+    start, end = (window - 1) // 2, len(sc["test"]) - window // 2
+    timestamps = sc["timestamps"]
+    return {
+        "calib": _rolling_mean(sc["calib"], window),
+        "test": _rolling_mean(sc["test"], window),
+        "labels": sc["labels"][start:end],
+        "timestamps": None if timestamps is None else timestamps[start:end],
+    }
+
+
+def load_model_runs(dataset, results_folder="results", smooth_window=1):
     """Load every run of `dataset`, grouped by model, with its scores attached.
 
     Each result dict gets ``_source_path`` (its JSON file) and ``_scores``:
-    the dict returned by `scores.load_run_scores`, or None when the run's
-    score CSVs are missing or unreadable. The metric blocks in the JSON
-    (`fit.METHOD_BLOCKS`) are removed, since the report calculates them.
+    the dict returned by `scores.load_run_scores`, with the prediction errors
+    smoothed when `smooth_window` is above 1, or None when the run's score
+    CSVs are missing or unreadable, or a series is shorter than the window.
+    The metric blocks in the JSON (`fit.METHOD_BLOCKS`) are removed, since
+    the report calculates them.
 
     Args:
         dataset: Name of the dataset folder under `results_folder`.
         results_folder: Folder holding one subfolder of results per dataset.
+        smooth_window: Steps in the centred rolling mean applied to the test
+            and calibration prediction errors; the labels and timestamps are
+            trimmed by ``(w-1)//2`` steps at the start and ``w//2`` at the end
+            to match. 1 means no smoothing.
 
     Returns:
         ``{model: [result, ...]}``, or ``{}`` (with a message) when the
@@ -36,7 +83,8 @@ def load_model_runs(dataset, results_folder="results"):
         data["_source_path"] = path
         for name in fit.METHOD_BLOCKS:
             data.pop(name, None)
-        data["_scores"] = scores.load_run_scores(data)
+        sc = scores.load_run_scores(data)
+        data["_scores"] = None if sc is None else _smooth_scores(sc, smooth_window)
         by_model.setdefault(data.get("model", "unknown"), []).append(data)
     if not by_model:
         print(f'No results found for dataset "{dataset}" in {results_folder}/')

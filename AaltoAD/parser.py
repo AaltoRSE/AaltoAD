@@ -136,6 +136,14 @@ parser.add_argument(
     "using each run's own swept q.",
 )
 parser.add_argument(
+    "--smooth-window",
+    type=int,
+    default=1,
+    help="Report: smooth the test and calibration prediction errors with a centred "
+    "rolling mean of this many steps before model selection, metrics and plots "
+    "(default: 1, no smoothing).",
+)
+parser.add_argument(
     "--table-columns",
     type=str,
     default=",".join(constants.TABLE_COLUMNS),

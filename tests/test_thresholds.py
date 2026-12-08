@@ -188,6 +188,37 @@ def test_load_model_runs_keeps_a_run_without_scores(tmp_path, synthetic_dataset)
     assert len(runs) == 1 and runs[0]["_scores"] is None
 
 
+@pytest.mark.parametrize("window", [2, 3, 4])
+def test_load_model_runs_smooths_errors_and_trims_labels(tmp_path, synthetic_dataset, window):
+    _, scores, labels, calib = synthetic_dataset("ds_a", seed=1)
+    scores, labels, calib = map(np.asarray, (scores, labels, calib))
+
+    sc = load_results.load_model_runs(
+        "ds_a", results_folder=str(tmp_path), smooth_window=window
+    )["M"][0]["_scores"]
+
+    # Smoothed step i averages steps i .. i+w-1, centred on step i+(w-1)//2 ...
+    start, n = (window - 1) // 2, len(scores) - window + 1
+    expected = [scores[i:i + window].mean() for i in range(n)]
+    assert sc["test"] == pytest.approx(expected)
+    assert sc["calib"] == pytest.approx(
+        [calib[i:i + window].mean() for i in range(len(calib) - window + 1)]
+    )
+    # ... and keeps the label and timestamp of the window's centre step.
+    assert sc["labels"] == pytest.approx(labels[start:start + n])
+    assert sc["timestamps"].tolist() == list(range(start, start + n))
+
+
+def test_load_model_runs_drops_scores_shorter_than_the_window(tmp_path, synthetic_dataset):
+    _, scores, _, _ = synthetic_dataset("ds_a", seed=1)
+
+    run = load_results.load_model_runs(
+        "ds_a", results_folder=str(tmp_path), smooth_window=len(scores) + 1
+    )["M"][0]
+
+    assert run["_scores"] is None
+
+
 def test_load_model_runs_reports_a_dataset_without_results(tmp_path, capsys):
     assert load_results.load_model_runs("missing", results_folder=str(tmp_path)) == {}
     assert "No results found" in capsys.readouterr().out
