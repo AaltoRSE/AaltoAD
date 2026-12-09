@@ -9,7 +9,7 @@ from AaltoAD.metrics.base import common_metrics
 def _label_segments(labels):
     """Return a list of (start, end) index pairs for contiguous label==1 runs.
 
-    ``end`` is exclusive, matching ``segment_latency``'s segment finder.
+    ``end`` is exclusive, matching the segment finder behind ``segment_latency``.
     """
     labels = np.asarray(labels).astype(bool)
     padded = np.concatenate(([False], labels, [False]))

@@ -41,18 +41,21 @@ def _reference_metrics(scores, labels, threshold, expand_segments):
     """The metric block `common_metrics` should return, computed directly.
 
     Alarms are ``scores > threshold``. With expansion, a segment with any
-    alarm counts as fully alarmed. Latency is the mean, over segments, of the
-    offset to the first raw alarm (the segment length if there is none). For
+    alarm counts as fully alarmed. Latency is the mean, over segments with a
+    raw alarm, of the offset to the first one (None if no segment has one);
+    the detection rate is the fraction of segments with a raw alarm. For
     binary alarms the ROC AUC is the mean of the true positive and true
     negative rates.
     """
     alarms = scores > threshold
     positive = labels == 1
     adjusted = alarms.copy()
+    segments = _segments(labels)
     latencies = []
-    for start, end in _segments(labels):
+    for start, end in segments:
         hits = np.flatnonzero(alarms[start:end])
-        latencies.append(hits[0] if hits.size else end - start)
+        if hits.size:
+            latencies.append(hits[0])
         if expand_segments and hits.size:
             adjusted[start:end] = True
 
@@ -72,7 +75,8 @@ def _reference_metrics(scores, labels, threshold, expand_segments):
         "FP": fp,
         "FN": fn,
         "TN": tn,
-        "P_latency": float(np.mean(latencies)),
+        "P_latency": float(np.mean(latencies)) if latencies else None,
+        "detection_rate": len(latencies) / len(segments),
         "ROC/AUC": (tp / (tp + fn) + tn / (tn + fp)) / 2,
     }
 

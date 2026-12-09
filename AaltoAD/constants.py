@@ -49,7 +49,7 @@ DOWNSAMPLE_WINDOWS = {"nth": 10, "min": 10, "max": 10, "mean": 10, "range": 20}
 
 # Columns of the per-case LaTeX summary table (--table-columns). Names resolve
 # inside the threshold method's block, except the top-level ones.
-TABLE_COLUMNS = ("f1", "fpr", "latency")
+TABLE_COLUMNS = ("f1", "fpr", "detection_rate", "latency")
 
 # Models per row in the per-case LaTeX summary table (--table-blocks): with few
 # columns the table is narrow enough to set two side by side.

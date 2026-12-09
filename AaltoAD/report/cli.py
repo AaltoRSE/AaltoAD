@@ -35,6 +35,7 @@ TABLE_COLUMN_SPECS = {
     "recall": ("Recall", "{method}.recall"),
     "FPR": ("FPR", "{method}.FPR"),
     "P_latency": ("Latency", "{method}.P_latency"),
+    "detection_rate": ("Detection rate", "{method}.detection_rate"),
     "threshold": ("Threshold", "{method}.threshold"),
     "calibration_loss": ("Calib. loss", "calibration_loss"),
     "eval_time": ("Eval time (s)", "eval_time"),

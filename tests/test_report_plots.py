@@ -127,6 +127,7 @@ def test_latex_columns_default_to_the_paper_set():
     assert tables._latex_columns("conformal") == [
         ("F1", "conformal.F1"),
         ("FPR", "conformal.FPR"),
+        ("Detection rate", "conformal.detection_rate"),
         ("Latency", "conformal.P_latency"),
     ]
 

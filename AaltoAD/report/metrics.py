@@ -32,11 +32,10 @@ def _metric_path(name, method):
 def _no_detection(result, method):
     """True when `result`'s `method` block has no true positives.
 
-    `segment_latency` charges an undetected segment its full length, so such a
-    latency records how long the segment was, not how long detection took. It
-    must not be ranked or printed as a detection time — and its value varies
-    with the model's warm-up, which makes it look faster the more rows a model
-    drops before scoring.
+    Such a result has no detection time: `segment_latency` averages over
+    detected segments only, so its latency is None, and results saved by
+    older code hold the segment length instead. Either way it must not be
+    ranked or printed as a detection time.
     """
     counts = _confusion_counts(result, method) if result else None
     return counts is not None and counts[0] == 0

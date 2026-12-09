@@ -68,13 +68,16 @@ def common_metrics(scores, labels, threshold, expand_segments, epsilon=EPSILON):
 
     With `expand_segments`, an alarm anywhere in a labelled segment is
     expanded over the whole segment (``adjust_predicts``) before the counts
-    and rates are computed. ``P_latency`` is always taken from the raw,
-    unexpanded alarms. Every rate denominator has `epsilon` added, and
-    ``ROC/AUC`` is 0.0 when it is undefined (only one class in `labels`).
+    and rates are computed. ``P_latency`` (mean over detected segments only)
+    and ``detection_rate`` (detected segments / labelled segments) are always
+    taken from the raw, unexpanded alarms. Every rate denominator has
+    `epsilon` added, and ``ROC/AUC`` is 0.0 when it is undefined (only one
+    class in `labels`).
 
     Returns a dict with keys ``threshold, F1, precision, recall, FPR, TP, FP,
-    FN, TN, P_latency, ROC/AUC``. If `threshold` is None or NaN (e.g. a
-    failed threshold fit), every value is NaN and ``P_latency`` is None.
+    FN, TN, P_latency, detection_rate, ROC/AUC``. If `threshold` is None or
+    NaN (e.g. a failed threshold fit), every value is NaN and ``P_latency``
+    and ``detection_rate`` are None.
     """
     if threshold is None or np.isnan(threshold):
         return {
@@ -88,6 +91,7 @@ def common_metrics(scores, labels, threshold, expand_segments, epsilon=EPSILON):
             "FN": np.nan,
             "TN": np.nan,
             "P_latency": None,
+            "detection_rate": None,
             "ROC/AUC": np.nan,
         }
     scores = np.asarray(scores, dtype=float)
@@ -110,5 +114,6 @@ def common_metrics(scores, labels, threshold, expand_segments, epsilon=EPSILON):
         "FN": m["FN"],
         "TN": m["TN"],
         "P_latency": point_adjust.segment_latency(pred, labels),
+        "detection_rate": point_adjust.segment_detection_rate(pred, labels),
         "ROC/AUC": roc_auc,
     }

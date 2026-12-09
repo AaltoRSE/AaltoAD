@@ -27,9 +27,11 @@ def _rolling_mean(values, window):
 def _smooth_scores(sc, window):
     """Smooth the prediction errors of one run's scores dict.
 
-    `calib` and `test` are replaced by their rolling means (`_rolling_mean`),
-    and `labels` and `timestamps` are trimmed to match the smoothed test
-    errors. Segment boundaries are ignored: the window runs across them.
+    `calib` and `test` are replaced by their rolling means (`_rolling_mean`).
+    `labels` become the maximum over the same windows, so a smoothed step is
+    anomalous when its window contains any anomalous step, and `timestamps`
+    are trimmed to match the smoothed test errors. Segment boundaries are
+    ignored: the window runs across them.
 
     Args:
         sc: The dict returned by `scores.load_run_scores`.
@@ -48,7 +50,9 @@ def _smooth_scores(sc, window):
     return {
         "calib": _rolling_mean(sc["calib"], window),
         "test": _rolling_mean(sc["test"], window),
-        "labels": sc["labels"][start:end],
+        "labels": np.lib.stride_tricks.sliding_window_view(sc["labels"], window).max(
+            axis=1
+        ),
         "timestamps": None if timestamps is None else timestamps[start:end],
     }
 

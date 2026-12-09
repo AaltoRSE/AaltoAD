@@ -24,6 +24,27 @@ def test_adjust_predicts_basic():
     assert pred[0] == False
 
 
+# Three labelled segments: detected after 1 step, missed, detected at once.
+SEGMENT_LABEL = np.array([0, 1, 1, 1, 0, 1, 1, 0, 1, 1, 0])
+SEGMENT_PRED = np.array([0, 0, 1, 1, 0, 0, 0, 1, 1, 0, 0])
+
+
+def test_segment_latency_averages_detected_segments_only():
+    assert point_adjust.segment_latency(SEGMENT_PRED, SEGMENT_LABEL) == 0.5
+
+
+def test_segment_latency_is_none_without_a_detection():
+    assert point_adjust.segment_latency(np.zeros(11), SEGMENT_LABEL) is None
+
+
+def test_segment_detection_rate_counts_segments_with_an_alarm():
+    assert point_adjust.segment_detection_rate(SEGMENT_PRED, SEGMENT_LABEL) == pytest.approx(2 / 3)
+
+
+def test_segment_detection_rate_is_none_without_segments():
+    assert point_adjust.segment_detection_rate(SEGMENT_PRED, np.zeros(11)) is None
+
+
 def test_pot_eval_with_dummy_spot(monkeypatch):
     # small synthetic arrays
     init_score = np.array([0.1, 0.2, 0.05])

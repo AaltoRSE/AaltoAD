@@ -118,5 +118,9 @@
     "title": "Rename *_labels.csv to describe its contents",
     "description": "*_calib_scores.csv holds the prediction errors of the calibration set (its labels are always false, so they are not written). *_labels.csv holds the prediction errors of the test set together with the ground-truth labels and the timestamps; the name only describes the labels. Renaming touches the writer in run_experiment, thresholds/scores.py and existing result files.",
     "refs": ["AaltoAD/run_experiment.py:522", "AaltoAD/thresholds/scores.py"]
+  },
+  {
+	  "id": 33,
+	  "title": "move segments into dataspec file"
   }
 ]

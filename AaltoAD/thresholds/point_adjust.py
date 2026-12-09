@@ -76,12 +76,19 @@ def adjust_predicts(score, label, threshold=None, pred=None, calc_latency=False)
         return predict
 
 
-def segment_latency(pred, label):
-    """Average latency to first alarm per labeled anomaly segment.
+def _first_alarms(pred, label):
+    """Offset of the first alarm in each labeled anomaly segment.
 
-    For each contiguous run of label==1, latency is the offset from the
-    segment start to the first pred==1 inside it. A segment with no alarm
-    contributes its full length. Returns None if there are no segments.
+    Args:
+        pred: Binary alarms per step.
+        label: Binary ground truth per step; each contiguous run of 1s is a segment.
+
+    Returns:
+        One entry per segment, in order: the offset from the segment start to
+        its first pred==1, or None when the segment has no alarm.
+
+    Raises:
+        ValueError: If `pred` and `label` differ in length.
     """
     pred = np.asarray(pred).astype(bool)
     label = np.asarray(label).astype(bool)
@@ -91,13 +98,32 @@ def segment_latency(pred, label):
     diff = np.diff(padded.astype(np.int8))
     starts = np.where(diff == 1)[0]
     ends = np.where(diff == -1)[0]  # exclusive
-    if len(starts) == 0:
+    return [
+        int(np.argmax(pred[s:e])) if pred[s:e].any() else None
+        for s, e in zip(starts, ends)
+    ]
+
+
+def segment_latency(pred, label):
+    """Average latency to first alarm over the detected anomaly segments.
+
+    For each contiguous run of label==1 with an alarm in it, latency is the
+    offset from the segment start to the first pred==1 inside it. Segments
+    without an alarm are left out (see `segment_detection_rate`). Returns None
+    if no segment is detected.
+    """
+    latencies = [a for a in _first_alarms(pred, label) if a is not None]
+    if not latencies:
         return None
-    latencies = []
-    for s, e in zip(starts, ends):
-        seg = pred[s:e]
-        if seg.any():
-            latencies.append(int(np.argmax(seg)))
-        else:
-            latencies.append(int(e - s))
     return float(np.mean(latencies))
+
+
+def segment_detection_rate(pred, label):
+    """Fraction of labeled anomaly segments with at least one alarm.
+
+    Returns None if there are no segments.
+    """
+    alarms = _first_alarms(pred, label)
+    if not alarms:
+        return None
+    return sum(a is not None for a in alarms) / len(alarms)

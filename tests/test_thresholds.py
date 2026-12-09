@@ -189,7 +189,7 @@ def test_load_model_runs_keeps_a_run_without_scores(tmp_path, synthetic_dataset)
 
 
 @pytest.mark.parametrize("window", [2, 3, 4])
-def test_load_model_runs_smooths_errors_and_trims_labels(tmp_path, synthetic_dataset, window):
+def test_load_model_runs_smooths_errors_and_labels(tmp_path, synthetic_dataset, window):
     _, scores, labels, calib = synthetic_dataset("ds_a", seed=1)
     scores, labels, calib = map(np.asarray, (scores, labels, calib))
 
@@ -204,8 +204,9 @@ def test_load_model_runs_smooths_errors_and_trims_labels(tmp_path, synthetic_dat
     assert sc["calib"] == pytest.approx(
         [calib[i:i + window].mean() for i in range(len(calib) - window + 1)]
     )
-    # ... and keeps the label and timestamp of the window's centre step.
-    assert sc["labels"] == pytest.approx(labels[start:start + n])
+    # ... is anomalous when any step in its window is, and keeps the timestamp
+    # of the window's centre step.
+    assert sc["labels"] == pytest.approx([labels[i:i + window].max() for i in range(n)])
     assert sc["timestamps"].tolist() == list(range(start, start + n))
 
 
