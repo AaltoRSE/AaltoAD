@@ -9,8 +9,11 @@ Underscore-prefixed helpers are internal.
 """
 
 import json
+import multiprocessing
 import os
 import re
+import signal
+import sys
 import time
 import traceback
 import warnings
@@ -396,12 +399,44 @@ def _write_failure_marker(dataset: str, model: str, exp_id: str,
 		print(f"  (could not write failure marker: {write_err})")
 
 
+def _experiment_child(dataset: str, model: str, exp_id: str, hyperparams: Dict, test: bool):
+	"""Child-process entry: run one sub-experiment, exit 0 on success and 1 otherwise."""
+	sys.exit(0 if run_single_experiment(dataset, model, exp_id, hyperparams, test=test) else 1)
+
+
+def _run_in_child_process(dataset: str, model: str, exp_id: str, hyperparams: Dict, test: bool) -> bool:
+	"""Run one sub-experiment in a separate process, so a crash cannot kill the caller.
+
+	If the child is killed by a signal (e.g. SIGKILL from the out-of-memory
+	killer when the job exceeds its memory limit) it cannot record anything
+	itself, so a failure marker naming the signal is written here unless a
+	result file already exists.
+
+	Returns:
+		True if the child ran the sub-experiment successfully, False otherwise.
+	"""
+	child = multiprocessing.get_context('spawn').Process(
+		target=_experiment_child, args=(dataset, model, exp_id, hyperparams, test))
+	child.start()
+	child.join()
+	if child.exitcode is not None and child.exitcode < 0:
+		signal_name = signal.Signals(-child.exitcode).name
+		reason = " (probably out of memory)" if signal_name == 'SIGKILL' else ""
+		print(f"✗ KILLED Exp {exp_id}: {model} by {signal_name}{reason}", flush=True)
+		if not has_matching_result(dataset, model, exp_id):
+			_write_failure_marker(dataset, model, exp_id, hyperparams,
+			                     f"process killed by {signal_name}{reason}")
+	return child.exitcode == 0
+
+
 def run_worker_loop(experiments: list, retrain: bool = False, test: bool = False):
 	"""Run a worker that makes a single pass over all sub-experiments.
 
 	Each task is considered exactly once: completed and claimed tasks are
-	skipped, everything else is claimed and run. The worker exits at the end
-	of the list.
+	skipped, everything else is claimed and run. Each task runs in its own
+	child process (see `_run_in_child_process`), so a task killed for using
+	too much memory is recorded as failed and the worker continues. The
+	worker exits at the end of the list.
 	"""
 	all_subexps = collect_all_subexperiments(experiments)
 	worker_id = os.environ.get('SLURM_ARRAY_TASK_ID', str(os.getpid()))
@@ -425,7 +460,7 @@ def run_worker_loop(experiments: list, retrain: bool = False, test: bool = False
 		print(f"Worker {worker_id} claimed Exp {exp_id}: {model} on {dataset}")
 
 		try:
-			success = run_single_experiment(dataset, model, exp_id, hyperparams, test=test)
+			success = _run_in_child_process(dataset, model, exp_id, hyperparams, test)
 			if success:
 				completed += 1
 			else:

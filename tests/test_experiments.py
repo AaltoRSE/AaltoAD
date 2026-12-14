@@ -504,3 +504,45 @@ def test_run_all_handles_errors(mock_reload, mock_init, mock_run_experiment, tmp
     assert ('TranAD', 'TOL') in summary
     assert 'error' in summary[('TranAD', 'TOL')]
     assert 'Test error' in str(summary[('TranAD', 'TOL')])
+
+
+# ---------------------------------------------------------------------------
+# worker child processes
+# ---------------------------------------------------------------------------
+
+class _FakeProcess:
+    """Stands in for a multiprocessing.Process that ends with a given exit code."""
+
+    def __init__(self, exitcode):
+        self.exitcode = exitcode
+
+    def start(self):
+        pass
+
+    def join(self):
+        pass
+
+
+def _fake_context(exitcode):
+    return SimpleNamespace(Process=lambda target, args: _FakeProcess(exitcode))
+
+
+def test_run_in_child_process_records_killed_child(tmp_path, monkeypatch):
+    from AaltoAD import experiments
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(experiments.multiprocessing, "get_context",
+                        lambda method: _fake_context(-9))
+    assert not experiments._run_in_child_process("ds", "Model", "1.0", {"lr": 1}, False)
+    with open(experiments.get_result_path("ds", "Model", "1.0")) as f:
+        marker = json.load(f)
+    assert marker["status"] == "failed"
+    assert "SIGKILL" in marker["error"] and "out of memory" in marker["error"]
+
+
+def test_run_in_child_process_success_writes_no_marker(tmp_path, monkeypatch):
+    from AaltoAD import experiments
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(experiments.multiprocessing, "get_context",
+                        lambda method: _fake_context(0))
+    assert experiments._run_in_child_process("ds", "Model", "1.0", {}, False)
+    assert experiments.has_matching_result("ds", "Model", "1.0") is None
