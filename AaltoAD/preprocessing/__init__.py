@@ -14,3 +14,4 @@ from AaltoAD.preprocessing.swat_physical import (
     load_SWaT_payload_netflow,
 )
 from AaltoAD.preprocessing.nettraffic import load_nettraffic
+from AaltoAD.preprocessing.pipeline_check import load_pipeline_check

@@ -7,7 +7,7 @@ from AaltoAD.constants import  DEFAULT_OUTPUT_FOLDER, DEFAULT_DATA_FOLDER
 from AaltoAD.preprocessing.tol import TOL_FEATURES
 
 # dataset-specific implementations live under AaltoAD.preprocessing
-datasets = ['synthetic', 'SMD', 'SWaT', 'SMAP', 'MSL', 'WADI', 'MSDS', 'UCR', 'MBA', 'NAB', 'TOL', 'SWaT_physical', 'SWaT_netflow', 'SWaT_payload_netflow', 'nettraffic']
+datasets = ['synthetic', 'SMD', 'SWaT', 'SMAP', 'MSL', 'WADI', 'MSDS', 'UCR', 'MBA', 'NAB', 'TOL', 'SWaT_physical', 'SWaT_netflow', 'SWaT_payload_netflow', 'nettraffic', 'pipeline_check']
 
 wadi_drop = ['2_LS_001_AL', '2_LS_002_AL','2_P_001_STATUS','2_P_002_STATUS']
 
@@ -118,6 +118,8 @@ def load_data(
 		raise Exception(f'CSV processing not implemented for dataset type {dataset}. Only TOL and nettraffic take --csv.')
 	elif dataset == 'UCR':
 		AaltoAD.preprocessing.load_UCR(folder, data_folder=data_folder)
+	elif dataset == 'pipeline_check':
+		AaltoAD.preprocessing.load_pipeline_check(folder)
 	elif dataset == 'synthetic':
 		AaltoAD.preprocessing.load_synthetic(folder, data_folder=data_folder)
 	elif dataset == 'SMD':
