@@ -186,7 +186,10 @@ def _aggregate_segment(segment, features, feature_cols, interval):
     its "aggregation" (column "any" counts rows, so its aggregation must be
     "count"). Columns are named '{value}_{feature name}'. The result has exactly
     the columns `feature_cols`, in that order, and one row per interval of the
-    whole segment, `duration // interval` of them; anything without data is 0.
+    whole segment, `duration // interval` of them. An interval without a value
+    is 0, or, for a feature with "missing": "previous", the column's previous
+    value (before the first value: the first value); a column with no value in
+    the whole segment is 0.
     """
     df = segment["df"]
     first = segment["start"] // interval
@@ -209,6 +212,15 @@ def _aggregate_segment(segment, features, feature_cols, interval):
             values = group[feature["column"]].agg(aggregation)
         table = values.unstack()
         table.columns = [f"{value}_{feature['name']}" for value in table.columns]
+        missing = feature.get("missing", "zero")
+        if missing == "previous":
+            # No measurement means no change: carry the last value forward, and
+            # the first measurement back to the segment start.
+            table = table.reindex(index=index).ffill().bfill()
+        elif missing != "zero":
+            raise ValueError(
+                f"Feature {feature['name']!r}: missing must be 'zero' or 'previous', got {missing!r}"
+            )
         tables.append(table)
     return (
         pd.concat(tables, axis=1)
@@ -256,7 +268,9 @@ def load_nettraffic(
     value of its "group_by" column. The group_by values are reduced to the top
     "group_by_count_limit" values over the train segments, plus "other".
     Output columns are named '{value}_{feature name}'; feature names must be
-    unique.
+    unique. An optional "missing" sets the value of an interval without data:
+    "zero" (default) or "previous", which keeps the last value within the
+    segment (e.g. for a temperature that is only sometimes measured).
 
     Writes train, calib, test, valid, labels and valid_labels .npy files and
     a {partition}_lengths.npy file with the row count of each segment to
