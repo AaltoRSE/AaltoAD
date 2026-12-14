@@ -37,7 +37,8 @@
             "name": "temperature",
             "column": "temperature",
             "aggregation": "mean",
-            "group_by": "src_ip"
+            "group_by": "src_ip",
+            "missing": "previous"
         },
         {
             "name": "bytes in",
