@@ -1,7 +1,6 @@
 import torch
 import torch.nn as nn
 import numpy as np
-from tqdm import tqdm
 from torch_geometric.data import Data
 from torch_geometric.utils import add_self_loops
 from torch_geometric.nn import GATConv
@@ -50,6 +49,7 @@ class GDN(BaseModel):
         self.feature_gat = self.feature_gat.double()
         self.attention = self.attention.double()
         self.fcn = self.fcn.double()
+        self.build_optimizer()
 
     def forward(self, data):
         att_score = self.attention(data).view(self.n_window, 1)
@@ -60,20 +60,19 @@ class GDN(BaseModel):
         x = self.fcn(feat_r)
         return x.view(-1)
 
-    def train_step(self, epoch, data, optimizer, scheduler, feats):
+    def train_step(self, epoch, data, feats):
         l = nn.MSELoss(reduction="none")
         l1s = []
         for i, d in enumerate(data):
             x = self(d)
             loss = torch.mean(l(x, d))
             l1s.append(torch.mean(loss).item())
-            optimizer.zero_grad()
+            self.optimizer.zero_grad()
             loss.backward()
-            optimizer.step()
-        tqdm.write(f"Epoch {epoch},\tMSE = {np.mean(l1s)}")
-        return np.mean(l1s), optimizer.param_groups[0]["lr"]
+            self.optimizer.step()
+        return np.mean(l1s)
 
-    def eval_step(self, epoch, data, optimizer, scheduler, feats):
+    def eval_step(self, data, feats):
         l = nn.MSELoss(reduction="none")
         xs = []
         for d in data:

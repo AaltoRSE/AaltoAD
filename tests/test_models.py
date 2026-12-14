@@ -258,15 +258,10 @@ def test_backprop_omni_scalar_loss():
     n_window = 5
     model = OmniAnomaly(feats, n_hidden=32, n_latent=16, beta=0.01)
     data = torch.randn(10, feats, dtype=torch.float64)
-    optimizer = torch.optim.Adam(model.parameters(), lr=0.001)
-    scheduler = torch.optim.lr_scheduler.StepLR(optimizer, step_size=1)
 
     # This should not raise "grad can be implicitly created only for scalar outputs"
-    result = model.train_step(epoch=0, data=data, optimizer=optimizer,
-                             scheduler=scheduler, feats=feats)
-    loss_val, lr = result
+    loss_val = model.train_step(epoch=0, data=data, feats=feats)
     assert isinstance(loss_val, float), f"Loss should be a float scalar, got {type(loss_val)}"
-    assert isinstance(lr, float)
 
 
 @pytest.mark.parametrize("ModelClass", [MSCRED, CAE_M])
@@ -339,12 +334,8 @@ def test_mtad_gat_hidden_threading(feats):
     # without detach() this raises 'backward through the graph a second time'.
     model.train()
     data = torch.randn(3, feats * feats, dtype=torch.float64)
-    optimizer = torch.optim.Adam(model.parameters(), lr=0.001)
-    scheduler = torch.optim.lr_scheduler.StepLR(optimizer, step_size=1)
-    loss, lr = model.train_step(epoch=0, data=data, optimizer=optimizer,
-                               scheduler=scheduler, feats=feats)
+    loss = model.train_step(epoch=0, data=data, feats=feats)
     assert isinstance(loss, float)
-    assert isinstance(lr, float)
 
 
 @pytest.mark.parametrize("ModelClass, input_shape", [

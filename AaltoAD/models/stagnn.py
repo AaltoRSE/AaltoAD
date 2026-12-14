@@ -4,7 +4,6 @@ import torch
 import torch.nn as nn
 import numpy as np
 import torch.nn.functional as F
-from tqdm import tqdm
 from torch.utils.data import DataLoader, TensorDataset
 from .base import BaseModel
 
@@ -215,13 +214,14 @@ class STAGNN(BaseModel):
             graph_num_heads=graph_num_heads,
         )
         self.model = self.model.double()
+        self.build_optimizer()
 
     def forward(self, x):
         out, alpha = self.model(x)
         out = out.squeeze(-1)
         return out, alpha
 
-    def train_step(self, epoch, data, optimizer, scheduler, feats):
+    def train_step(self, epoch, data, feats):
         l = nn.MSELoss(reduction="none")
         data_x = torch.DoubleTensor(data)
         dataset = TensorDataset(data_x, data_x)
@@ -233,14 +233,13 @@ class STAGNN(BaseModel):
             out, alpha = self(d)
             loss = torch.mean(l(out, target))
             l1s.append(loss.item())
-            optimizer.zero_grad()
+            self.optimizer.zero_grad()
             loss.backward()
             torch.nn.utils.clip_grad_norm_(self.parameters(), 1.0)
-            optimizer.step()
-        tqdm.write(f"Epoch {epoch},\tL1 = {np.mean(l1s)}")
-        return np.mean(l1s), optimizer.param_groups[0]["lr"]
+            self.optimizer.step()
+        return np.mean(l1s)
 
-    def eval_step(self, epoch, data, optimizer, scheduler, feats):
+    def eval_step(self, data, feats):
         l = nn.MSELoss(reduction="none")
         data_x = torch.DoubleTensor(data)
         dataset = TensorDataset(data_x, data_x)

@@ -1,7 +1,6 @@
 import torch
 import torch.nn as nn
 import numpy as np
-from tqdm import tqdm
 from .base import BaseModel
 
 
@@ -44,6 +43,7 @@ class MAD_GAN(BaseModel):
         )
         self.generator = self.generator.double()
         self.discriminator = self.discriminator.double()
+        self.build_optimizer()
 
     def forward(self, g):
         z = self.generator(g.view(1, -1))
@@ -51,7 +51,7 @@ class MAD_GAN(BaseModel):
         fake_score = self.discriminator(z.view(1, -1))
         return z.view(-1), real_score.view(-1), fake_score.view(-1)
 
-    def train_step(self, epoch, data, optimizer, scheduler, feats):
+    def train_step(self, epoch, data, feats):
         l = nn.MSELoss(reduction="none")
         bcel = nn.BCELoss(reduction="mean")
         msel = nn.MSELoss(reduction="mean")
@@ -59,30 +59,26 @@ class MAD_GAN(BaseModel):
         real_label, fake_label = real_label.type(torch.DoubleTensor), fake_label.type(
             torch.DoubleTensor
         )
-        mses, gls, dls = [], [], []
+        gls, dls = [], []
         for d in data:
             self.discriminator.zero_grad()
             _, real, fake = self(d)
             dl = bcel(real, real_label) + bcel(fake, fake_label)
             dl.backward()
             self.generator.zero_grad()
-            optimizer.step()
+            self.optimizer.step()
             z, _, fake = self(d)
             mse = msel(z, d)
             gl = bcel(fake, real_label)
             tl = gl + mse
             tl.backward()
             self.discriminator.zero_grad()
-            optimizer.step()
-            mses.append(mse.item())
+            self.optimizer.step()
             gls.append(gl.item())
             dls.append(dl.item())
-        tqdm.write(
-            f"Epoch {epoch},\tMSE = {np.mean(mses)},\tG = {np.mean(gls)},\tD = {np.mean(dls)}"
-        )
-        return np.mean(gls) + np.mean(dls), optimizer.param_groups[0]["lr"]
+        return np.mean(gls) + np.mean(dls)
 
-    def eval_step(self, epoch, data, optimizer, scheduler, feats):
+    def eval_step(self, data, feats):
         l = nn.MSELoss(reduction="none")
         outputs = []
         for d in data:

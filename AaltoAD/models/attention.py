@@ -1,7 +1,6 @@
 import torch
 import torch.nn as nn
 import numpy as np
-from tqdm import tqdm
 from .base import BaseModel
 
 
@@ -23,6 +22,7 @@ class Attention(BaseModel):
         ]
         self.atts = nn.ModuleList(self.atts)
         self.atts = self.atts.double()
+        self.build_optimizer()
 
     def forward(self, g):
         for at in self.atts:
@@ -30,7 +30,7 @@ class Attention(BaseModel):
             g = torch.matmul(g, ats)
         return g, ats
 
-    def train_step(self, epoch, data, optimizer, scheduler, feats):
+    def train_step(self, epoch, data, feats):
         l = nn.MSELoss(reduction="none")
         l1s = []
         for d in data:
@@ -38,13 +38,12 @@ class Attention(BaseModel):
             l1 = l(ae, d)
             l1s.append(torch.mean(l1).item())
             loss = torch.mean(l1)
-            optimizer.zero_grad()
+            self.optimizer.zero_grad()
             loss.backward()
-            optimizer.step()
-        tqdm.write(f"Epoch {epoch},\tL1 = {np.mean(l1s)}")
-        return np.mean(l1s), optimizer.param_groups[0]["lr"]
+            self.optimizer.step()
+        return np.mean(l1s)
 
-    def eval_step(self, epoch, data, optimizer, scheduler, feats):
+    def eval_step(self, data, feats):
         l = nn.MSELoss(reduction="none")
         ae1s, y_pred = [], []
         for d in data:

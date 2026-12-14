@@ -46,12 +46,9 @@ def loss_stats(name, x):
     )
 
 
-def _eval_segments(model, segments, optimizer, scheduler, n_features):
+def _eval_segments(model, segments, n_features):
     """Run eval_step on each segment and concatenate the losses and predictions."""
-    results = [
-        model.eval_step(0, segment, optimizer, scheduler, n_features)
-        for segment in segments
-    ]
+    results = [model.eval_step(segment, n_features) for segment in segments]
     losses, predictions = zip(*results)
     return np.concatenate(losses), np.concatenate(predictions)
 
@@ -93,8 +90,6 @@ def _safe_write_json(path, data):
 
 def save_model(
     model,
-    optimizer,
-    scheduler,
     epoch,
     accuracy_list,
     model_name: str,
@@ -106,9 +101,8 @@ def save_model(
     """Save model checkpoint including state dicts and training metadata.
 
     Args:
-            model (torch.nn.Module): The neural network model to save.
-            optimizer (torch.optim.Optimizer): The optimizer state to save (e.g., AdamW).
-            scheduler (torch.optim.lr_scheduler): Learning rate scheduler state to save.
+            model (torch.nn.Module): The model to save, with its optimizer and scheduler
+                    states (saved as None for a model that is fitted once).
             epoch (int): Current epoch number for checkpoint tracking.
             accuracy_list (list): List of tuples containing (loss, learning_rate) for each epoch.
             model_name (str): Name of the model for checkpoint path.
@@ -127,17 +121,7 @@ def save_model(
         f"{root_path}checkpoints/{model_name}_{dataset_name}/{hp_hash}_{data_hash}/"
     )
     os.makedirs(folder, exist_ok=True)
-    file_path = f"{folder}/model.ckpt"
-    torch.save(
-        {
-            "epoch": epoch,
-            "model_state_dict": model.state_dict(),
-            "optimizer_state_dict": optimizer.state_dict(),
-            "scheduler_state_dict": scheduler.state_dict(),
-            "accuracy_list": accuracy_list,
-        },
-        file_path,
-    )
+    model.save_checkpoint(f"{folder}/model.ckpt", epoch, accuracy_list)
     with open(f"{folder}/hyperparams.json", "w") as hf:
         json.dump(hyperparams if hyperparams else {}, hf, indent=2)
     if metadata:
@@ -154,7 +138,7 @@ def load_model(
     test: bool = False,
     root_path: str = "",
 ):
-    """Load or create a model with optimizer and scheduler, resuming from checkpoint if available.
+    """Load or create a model, resuming it and its optimizer and scheduler from a checkpoint if available.
 
     Args:
             modelname (str): Name of the model class to instantiate (e.g., 'TranAD', 'USAD', 'DAGMM').
@@ -167,9 +151,9 @@ def load_model(
 
     Returns:
             tuple: A tuple containing:
-                    - model (torch.nn.Module): The loaded or newly created model in double precision.
-                    - optimizer (torch.optim.AdamW): AdamW optimizer configured for the model.
-                    - scheduler (torch.optim.lr_scheduler.StepLR): Learning rate scheduler (step every 5 epochs).
+                    - model (torch.nn.Module): The loaded or newly created model in double
+                      precision, with its own optimizer and scheduler (see
+                      `models.BaseModel`), restored from the checkpoint when one is loaded.
                     - epoch (int): Starting epoch (-1 if new model, otherwise loaded epoch from checkpoint).
                     - accuracy_list (list): List of training metrics from checkpoint or empty list for new model.
                     - applied_hyperparams (dict): Hyperparameters that were applied to the model.
@@ -192,22 +176,12 @@ def load_model(
     hp_hash = utils.hyperparams_hash(applied_hyperparams)
     data_hash = utils.data_hash(dataset_name)
 
-    optimizer = torch.optim.AdamW(
-        model.parameters(), lr=model.lr, weight_decay=model.weight_decay
-    )
-    scheduler = torch.optim.lr_scheduler.StepLR(optimizer, 5, 0.9)
     fname = f"{root_path}checkpoints/{modelname}_{dataset_name}/{hp_hash}_{data_hash}/model.ckpt"
     if os.path.exists(fname) and (not retrain or test):
         print(
             f"{utils.color.GREEN}Loading pre-trained model: {model.name}{utils.color.ENDC}"
         )
-        try:
-            checkpoint = torch.load(fname, weights_only=False)
-        except TypeError:
-            checkpoint = torch.load(fname)
-        model.load_state_dict(checkpoint["model_state_dict"])
-        optimizer.load_state_dict(checkpoint["optimizer_state_dict"])
-        scheduler.load_state_dict(checkpoint["scheduler_state_dict"])
+        checkpoint = model.load_checkpoint(fname)
         epoch = checkpoint["epoch"]
         accuracy_list = checkpoint["accuracy_list"]
     else:
@@ -216,8 +190,6 @@ def load_model(
         accuracy_list = []
     return (
         model,
-        optimizer,
-        scheduler,
         epoch,
         accuracy_list,
         applied_hyperparams,
@@ -348,7 +320,7 @@ def run_experiment(
         append_benchmark_row(model_name, dataset_name, res)
         return res
 
-    model, optimizer, scheduler, epoch, accuracy_list, applied_hyperparams, hp_hash = (
+    model, epoch, accuracy_list, applied_hyperparams, hp_hash = (
         load_model(
             model_name,
             n_features,
@@ -387,7 +359,9 @@ def run_experiment(
     train_loss_curve, calib_loss_curve = [], []
     if not test and trainD is not None:
         print(f"{utils.color.HEADER}Training {model_name} on {utils.color.ENDC}")
-        num_epochs = model.epochs
+        # A model without an optimizer is fitted once, on all train segments.
+        fit_once = model.optimizer is None
+        num_epochs = 1 if fit_once else model.epochs
         # Batched models drop partial batches, so a segment shorter than a batch
         # has nothing to train on. Models without a batch size train per sample.
         batch_size = getattr(model, "batch_size", getattr(model, "batch", 1))
@@ -404,21 +378,23 @@ def run_experiment(
         e = epoch + 1
         start = time()
         for e in tqdm(list(range(epoch + 1, epoch + num_epochs + 1))):
-            segment_losses = [
-                model.train_step(e, segment, optimizer, scheduler, n_features)[0]
-                for segment in train_segments
-            ]
-            scheduler.step()
-            lossT = np.average(segment_losses, weights=segment_sizes)
-            lr = optimizer.param_groups[0]["lr"]
+            if fit_once:
+                lossT = model.train_step(e, torch.cat(train_segments), n_features)
+                lr = None
+            else:
+                segment_losses = [
+                    model.train_step(e, segment, n_features)
+                    for segment in train_segments
+                ]
+                model.scheduler.step()
+                lossT = np.average(segment_losses, weights=segment_sizes)
+                lr = model.optimizer.param_groups[0]["lr"]
             accuracy_list.append((lossT, lr))
             train_loss_curve.append(float(lossT))
             if calibD is not None:
                 model.eval()
                 with torch.no_grad():
-                    lossC, _ = _eval_segments(
-                        model, calibD, optimizer, scheduler, n_features
-                    )
+                    lossC, _ = _eval_segments(model, calibD, n_features)
                 model.train()
                 calib_loss_curve.append(float(np.mean(lossC)))
                 tqdm.write(
@@ -434,8 +410,6 @@ def run_experiment(
         )
         save_model(
             model,
-            optimizer,
-            scheduler,
             e,
             accuracy_list,
             model_name,
@@ -453,9 +427,7 @@ def run_experiment(
         start = time()
         if testD is not None:
             _eval_start = time()
-            loss, y_pred = _eval_segments(
-                model, testD, optimizer, scheduler, n_features
-            )
+            loss, y_pred = _eval_segments(model, testD, n_features)
             # test metrics
             lossFinal = np.mean(loss, axis=1)
             eval_time = float(time() - _eval_start)
@@ -467,11 +439,11 @@ def run_experiment(
             )
 
         if trainD is not None:
-            lossT, _ = _eval_segments(model, trainD, optimizer, scheduler, n_features)
+            lossT, _ = _eval_segments(model, trainD, n_features)
             lossTfinal = np.mean(lossT, axis=1)
 
         if calibD is not None:
-            lossC, _ = _eval_segments(model, calibD, optimizer, scheduler, n_features)
+            lossC, _ = _eval_segments(model, calibD, n_features)
             lossCfinal = np.mean(lossC, axis=1)
 
         print(

@@ -48,6 +48,7 @@ class TranAD_Transformer(TranADBase, BaseModel):
         self.transformer_decoder1 = self.transformer_decoder1.double()
         self.transformer_decoder2 = self.transformer_decoder2.double()
         self.fcn = self.fcn.double()
+        self.build_optimizer()
 
     def encode(self, src, c, tgt):
         src = torch.cat((src, c), dim=2)

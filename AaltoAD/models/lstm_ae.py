@@ -1,7 +1,6 @@
 import torch
 import torch.nn as nn
 import numpy as np
-from tqdm import tqdm
 from torch.utils.data import DataLoader, TensorDataset
 from .base import BaseModel
 
@@ -36,12 +35,13 @@ class LSTM_AE(BaseModel):
         self.output = nn.Linear(n_hidden, feats)
         self.lstm = self.lstm.double()
         self.output = self.output.double()
+        self.build_optimizer()
 
     def forward(self, x):
         encoded, _ = self.lstm(x)
         return self.output(encoded)
 
-    def train_step(self, epoch, data, optimizer, scheduler, feats):
+    def train_step(self, epoch, data, feats):
         data_x = torch.as_tensor(data, dtype=torch.float64)
         if data_x.ndim != 3:
             print(data_x.shape)
@@ -59,18 +59,17 @@ class LSTM_AE(BaseModel):
         for xb, yb in dataloader:
             xb = xb.to(device)
             yb = yb.to(device)
-            optimizer.zero_grad(set_to_none=True)
+            self.optimizer.zero_grad(set_to_none=True)
             pred = self(xb)
             loss = criterion(pred, yb)
             loss.backward()
-            optimizer.step()
+            self.optimizer.step()
             batch_losses.append(loss.item())
 
         mean_loss = float(np.mean(batch_losses))
-        tqdm.write(f"Epoch {epoch},\tMSE = {mean_loss}")
-        return mean_loss, optimizer.param_groups[0]["lr"]
+        return mean_loss
 
-    def eval_step(self, epoch, data, optimizer, scheduler, feats):
+    def eval_step(self, data, feats):
         data_x = torch.as_tensor(data, dtype=torch.float64)
         if data_x.ndim != 3:
             print(data_x.shape)

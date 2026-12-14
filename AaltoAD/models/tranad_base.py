@@ -1,12 +1,11 @@
 import torch
 import torch.nn as nn
 import numpy as np
-from tqdm import tqdm
 from torch.utils.data import DataLoader, TensorDataset
 
 
 class TranADBase:
-    def train_step(self, epoch, data, optimizer, scheduler, feats):
+    def train_step(self, epoch, data, feats):
         l = nn.MSELoss(reduction="none")
         data_x = torch.DoubleTensor(data)
         dataset = TensorDataset(data_x, data_x)
@@ -28,13 +27,12 @@ class TranADBase:
                 z = z[1]
             l1s.append(torch.mean(l1).item())
             loss = torch.mean(l1)
-            optimizer.zero_grad()
+            self.optimizer.zero_grad()
             loss.backward(retain_graph=True)
-            optimizer.step()
-        tqdm.write(f"Epoch {epoch},\tL1 = {np.mean(l1s)}")
-        return np.mean(l1s), optimizer.param_groups[0]["lr"]
+            self.optimizer.step()
+        return np.mean(l1s)
 
-    def eval_step(self, epoch, data, optimizer, scheduler, feats):
+    def eval_step(self, data, feats):
         l = nn.MSELoss(reduction="none")
         data_x = torch.DoubleTensor(data)
         dataset = TensorDataset(data_x, data_x)

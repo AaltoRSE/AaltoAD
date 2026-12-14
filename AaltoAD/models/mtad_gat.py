@@ -1,7 +1,6 @@
 import torch
 import torch.nn as nn
 import numpy as np
-from tqdm import tqdm
 from torch_geometric.data import Data
 from torch_geometric.utils import add_self_loops
 from torch_geometric.nn import GATConv
@@ -29,6 +28,7 @@ class MTAD_GAT(BaseModel):
         self.feature_gat = self.feature_gat.double()
         self.time_gat = self.time_gat.double()
         self.gru = self.gru.double()
+        self.build_optimizer()
 
     def forward(self, data, hidden=None):
         if hidden is None:
@@ -46,20 +46,19 @@ class MTAD_GAT(BaseModel):
         x, h = self.gru(x, hidden)
         return x.view(-1), h
 
-    def train_step(self, epoch, data, optimizer, scheduler, feats):
+    def train_step(self, epoch, data, feats):
         l = nn.MSELoss(reduction="none")
         l1s = []
         for i, d in enumerate(data):
             x, h = self(d, h.detach() if i else None)
             loss = torch.mean(l(x, d))
             l1s.append(torch.mean(loss).item())
-            optimizer.zero_grad()
+            self.optimizer.zero_grad()
             loss.backward()
-            optimizer.step()
-        tqdm.write(f"Epoch {epoch},\tMSE = {np.mean(l1s)}")
-        return np.mean(l1s), optimizer.param_groups[0]["lr"]
+            self.optimizer.step()
+        return np.mean(l1s)
 
-    def eval_step(self, epoch, data, optimizer, scheduler, feats):
+    def eval_step(self, data, feats):
         l = nn.MSELoss(reduction="none")
         xs = []
         for d in data:

@@ -49,6 +49,7 @@ class TranAD_Basic(TranADBase, BaseModel):
         self.pos_encoder = self.pos_encoder.double()
         self.transformer_encoder = self.transformer_encoder.double()
         self.transformer_decoder = self.transformer_decoder.double()
+        self.build_optimizer()
 
     def forward(self, src, tgt):
         src = src * math.sqrt(self.n_feats)

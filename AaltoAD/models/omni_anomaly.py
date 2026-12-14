@@ -1,7 +1,5 @@
 import torch
 import torch.nn as nn
-import numpy as np
-from tqdm import tqdm
 from .base import BaseModel
 
 
@@ -46,6 +44,7 @@ class OmniAnomaly(BaseModel):
         self.lstm = self.lstm.double()
         self.encoder = self.encoder.double()
         self.decoder = self.decoder.double()
+        self.build_optimizer()
 
     def forward(self, x, hidden=None):
         hidden = (
@@ -62,23 +61,19 @@ class OmniAnomaly(BaseModel):
         x = self.decoder(x)
         return x.view(-1), mu.view(-1), logvar.view(-1), hidden
 
-    def train_step(self, epoch, data, optimizer, scheduler, feats):
+    def train_step(self, epoch, data, feats):
         l = nn.MSELoss(reduction="none")
-        mses, klds = [], []
         for i, d in enumerate(data):
             y_pred, mu, logvar, hidden = self(d, hidden if i else None)
             MSE = l(y_pred, d)
             KLD = -0.5 * torch.sum(1 + logvar - mu.pow(2) - logvar.exp(), dim=0)
             loss = torch.mean(MSE) + self.beta * torch.mean(KLD)
-            mses.append(torch.mean(MSE).item())
-            klds.append(self.beta * torch.mean(KLD).item())
-            optimizer.zero_grad()
+            self.optimizer.zero_grad()
             loss.backward()
-            optimizer.step()
-        tqdm.write(f"Epoch {epoch},\tMSE = {np.mean(mses)},\tKLD = {np.mean(klds)}")
-        return loss.item(), optimizer.param_groups[0]["lr"]
+            self.optimizer.step()
+        return loss.item()
 
-    def eval_step(self, epoch, data, optimizer, scheduler, feats):
+    def eval_step(self, data, feats):
         l = nn.MSELoss(reduction="none")
         y_preds = []
         for i, d in enumerate(data):

@@ -13,16 +13,16 @@ def test_save_and_load_model(tmp_path):
     """
     dataset_name = 'synthetic'
     model_name = 'LSTM_Univariate'
-    model, optimizer, scheduler, epoch, accuracy_list, applied_hyperparams, _ = run_experiment.load_model(
+    model, epoch, accuracy_list, applied_hyperparams, _ = run_experiment.load_model(
         model_name, 1, dataset_name, retrain=True, test=False, root_path=str(tmp_path)+'/'
     )
     # Save the model
-    run_experiment.save_model(model, optimizer, scheduler, epoch, accuracy_list, model_name, dataset_name, root_path=str(tmp_path)+'/')
+    run_experiment.save_model(model, epoch, accuracy_list, model_name, dataset_name, root_path=str(tmp_path)+'/')
 
     print(f"Files in tmp_path: {list(tmp_path.rglob('*'))}")
 
     # Load the model again
-    loaded_model, loaded_optimizer, loaded_scheduler, loaded_epoch, loaded_accuracy_list, _, _ = run_experiment.load_model(
+    loaded_model, loaded_epoch, loaded_accuracy_list, _, _ = run_experiment.load_model(
         model_name, 1, dataset_name, retrain=False, test=True, root_path=str(tmp_path)+'/'
     )
 
@@ -41,13 +41,13 @@ def test_load_model_retrain_flag(tmp_path):
     model_name = 'LSTM_Univariate'
 
     # Create and save a model
-    model, optimizer, scheduler, epoch, accuracy_list, _, _ = run_experiment.load_model(
+    model, epoch, accuracy_list, _, _ = run_experiment.load_model(
         model_name, 1, dataset_name, retrain=True, test=False, root_path=str(tmp_path)+'/'
     )
-    run_experiment.save_model(model, optimizer, scheduler, 5, [(0.1, 0.001)], model_name, dataset_name, root_path=str(tmp_path)+'/')
+    run_experiment.save_model(model, 5, [(0.1, 0.001)], model_name, dataset_name, root_path=str(tmp_path)+'/')
 
     # Load with retrain=True should create new model (epoch=-1)
-    model_retrain, _, _, epoch_retrain, acc_retrain, _, _ = run_experiment.load_model(
+    model_retrain, epoch_retrain, acc_retrain, _, _ = run_experiment.load_model(
         model_name, 1, dataset_name, retrain=True, test=False, root_path=str(tmp_path)+'/'
     )
     assert epoch_retrain == -1
@@ -65,7 +65,7 @@ def test_load_model_with_hyperparameters():
         'batch_size': 64
     })
 
-    model, optimizer, scheduler, epoch, accuracy_list, applied_hyperparams, _ = run_experiment.load_model(
+    model, epoch, accuracy_list, applied_hyperparams, _ = run_experiment.load_model(
         model_name, 5, dataset_name, retrain=True, test=False, hyperparams_str=hyperparams
     )
 
@@ -169,10 +169,7 @@ def test_run_experiment_basic(mock_git_hash, mock_ndcg, mock_hit_att,
     mock_model.lr = 0.001
     mock_model.batch = 128
     mock_model.n_window = 10
-    mock_optimizer = Mock()
-    mock_scheduler = Mock()
-
-    mock_load_model.return_value = (mock_model, mock_optimizer, mock_scheduler, -1, [], {}, 'default')
+    mock_load_model.return_value = (mock_model, -1, [], {}, 'default')
 
     # Create mock data (load_dataset returns arrays/tensors, not loaders)
     train_data = torch.randn(100, 5).numpy()
@@ -242,18 +239,19 @@ def test_run_experiment_withtrain_steping(mock_git_hash, mock_ndcg, mock_hit_att
     # run_experiment trims timestamps by n_window and calls reset_index, so return a Series
     mock_load_timestamps.return_value = pd.Series(np.arange(50))
 
-    mock_model = Mock(spec=['name', 'lr', 'n_window', 'train_step', 'train', 'eval', 'eval_step', 'epochs', 'weight_decay'])
+    mock_model = Mock(spec=['name', 'lr', 'n_window', 'train_step', 'train', 'eval', 'eval_step', 'epochs', 'weight_decay',
+                            'optimizer', 'scheduler'])
     mock_model.name = 'USAD'
     mock_model.lr = 0.001
     mock_model.n_window = 10
     mock_model.epochs = 5
     mock_model.weight_decay = 1e-5
-    mock_optimizer = Mock()
+    mock_model.optimizer = Mock()
     # The training loop reads the current learning rate from the optimizer each epoch.
-    mock_optimizer.param_groups = [{'lr': 0.001}]
-    mock_scheduler = Mock()
+    mock_model.optimizer.param_groups = [{'lr': 0.001}]
+    mock_model.scheduler = Mock()
 
-    mock_load_model.return_value = (mock_model, mock_optimizer, mock_scheduler, -1, [], {'lr': 0.001}, 'default')
+    mock_load_model.return_value = (mock_model, -1, [], {'lr': 0.001}, 'default')
 
     train_data = torch.randn(100, 5).numpy()
     test_data = torch.randn(50, 5).numpy()
@@ -272,9 +270,9 @@ def test_run_experiment_withtrain_steping(mock_git_hash, mock_ndcg, mock_hit_att
     # Mock train_step for training (5 epochs). eval_step is called for the calib
     # loss after every epoch and then for test, train and calib loss, so it
     # returns arrays sized to the windowed segment it is given.
-    training_returns = [(0.5 - i*0.1, 0.001 - i*0.0001) for i in range(5)]
+    training_returns = [0.5 - i*0.1 for i in range(5)]
     mock_model.train_step = Mock(side_effect=training_returns)
-    mock_model.eval_step = Mock(side_effect=lambda epoch, segment, *args: (
+    mock_model.eval_step = Mock(side_effect=lambda segment, *args: (
         np.random.rand(len(segment), 5), np.random.rand(len(segment), 5)
     ))
 
@@ -338,7 +336,7 @@ def test_run_experiment_with_experiment_index(mock_git_hash, mock_ndcg, mock_hit
     mock_model = Mock(spec=['name', 'n_window', 'eval', 'eval_step', 'epochs', 'weight_decay'])
     mock_model.name = 'AaltoAD'
     mock_model.n_window = 10
-    mock_load_model.return_value = (mock_model, Mock(), Mock(), -1, [], {}, 'default')
+    mock_load_model.return_value = (mock_model, -1, [], {}, 'default')
     # run_experiment trims timestamps by n_window and calls reset_index, so return a Series
     mock_load_timestamps.return_value = pd.Series(np.arange(50))
 

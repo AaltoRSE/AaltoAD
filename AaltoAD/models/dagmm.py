@@ -2,7 +2,6 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 import numpy as np
-from tqdm import tqdm
 from .base import BaseModel
 
 
@@ -53,6 +52,7 @@ class DAGMM(BaseModel):
         self.encoder = self.encoder.double()
         self.decoder = self.decoder.double()
         self.estimate = self.estimate.double()
+        self.build_optimizer()
 
     def compute_reconstruction(self, x, x_hat):
         relative_euclidean_distance = (x - x_hat).norm(2, dim=1) / (
@@ -70,7 +70,7 @@ class DAGMM(BaseModel):
         gamma = self.estimate(z)
         return z_c, x_hat.view(-1), z, gamma.view(-1)
 
-    def train_step(self, epoch, data, optimizer, scheduler, feats):
+    def train_step(self, epoch, data, feats):
         l = nn.MSELoss(reduction="none")
         l1s = []
         l2s = []
@@ -80,13 +80,12 @@ class DAGMM(BaseModel):
             l1s.append(torch.mean(l1).item())
             l2s.append(torch.mean(l2).item())
             loss = torch.mean(l1) + torch.mean(l2)
-            optimizer.zero_grad()
+            self.optimizer.zero_grad()
             loss.backward()
-            optimizer.step()
-        tqdm.write(f"Epoch {epoch},\tL1 = {np.mean(l1s)},\tL2 = {np.mean(l2s)}")
-        return np.mean(l1s) + np.mean(l2s), optimizer.param_groups[0]["lr"]
+            self.optimizer.step()
+        return np.mean(l1s) + np.mean(l2s)
 
-    def eval_step(self, epoch, data, optimizer, scheduler, feats):
+    def eval_step(self, data, feats):
         l = nn.MSELoss(reduction="none")
         ae1s = []
         for d in data:

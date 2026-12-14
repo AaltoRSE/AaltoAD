@@ -1,7 +1,6 @@
 import torch
 import torch.nn as nn
 import numpy as np
-from tqdm import tqdm
 from .base import BaseModel
 
 
@@ -54,6 +53,7 @@ class USAD(BaseModel):
         self.encoder = self.encoder.double()
         self.decoder1 = self.decoder1.double()
         self.decoder2 = self.decoder2.double()
+        self.build_optimizer()
 
     def forward(self, g):
         z = self.encoder(g.view(1, -1))
@@ -62,7 +62,7 @@ class USAD(BaseModel):
         ae2ae1 = self.decoder2(self.encoder(ae1))
         return ae1.view(-1), ae2.view(-1), ae2ae1.view(-1)
 
-    def train_step(self, epoch, data, optimizer, scheduler, feats):
+    def train_step(self, epoch, data, feats):
         l = nn.MSELoss(reduction="none")
         n = epoch + 1
         l1s, l2s = [], []
@@ -73,13 +73,12 @@ class USAD(BaseModel):
             l1s.append(torch.mean(l1).item())
             l2s.append(torch.mean(l2).item())
             loss = torch.mean(l1 + l2)
-            optimizer.zero_grad()
+            self.optimizer.zero_grad()
             loss.backward()
-            optimizer.step()
-        tqdm.write(f"Epoch {epoch},\tL1 = {np.mean(l1s)},\tL2 = {np.mean(l2s)}")
-        return np.mean(l1s) + np.mean(l2s), optimizer.param_groups[0]["lr"]
+            self.optimizer.step()
+        return np.mean(l1s) + np.mean(l2s)
 
-    def eval_step(self, epoch, data, optimizer, scheduler, feats):
+    def eval_step(self, data, feats):
         l = nn.MSELoss(reduction="none")
         ae1s, ae2s, ae2ae1s = [], [], []
         for d in data:

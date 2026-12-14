@@ -1,7 +1,6 @@
 import torch
 import torch.nn as nn
 import numpy as np
-from tqdm import tqdm
 from .base import BaseModel
 
 
@@ -28,6 +27,7 @@ class LSTM_Univariate(BaseModel):
             [nn.LSTM(1, self.n_hidden, self.n_layers) for i in range(feats)]
         )
         self.lstm = self.lstm.double()
+        self.build_optimizer()
 
     def forward(self, x):
         T = x.shape[0]
@@ -43,7 +43,7 @@ class LSTM_Univariate(BaseModel):
             )  # (T,) — last hidden unit, *2 matches original scaling
         return torch.stack(outputs, dim=1)  # (T, F)
 
-    def train_step(self, epoch, data, optimizer, scheduler, feats):
+    def train_step(self, epoch, data, feats):
         l = nn.MSELoss(reduction="mean")
         total = 0.0
         n_samples = 0
@@ -51,16 +51,15 @@ class LSTM_Univariate(BaseModel):
             batch_data = data[b : b + self.batch_size]
             batch_pred = self(batch_data)
             loss = l(batch_pred, batch_data)
-            optimizer.zero_grad()
+            self.optimizer.zero_grad()
             loss.backward()
-            optimizer.step()
+            self.optimizer.step()
             total += loss.item() * batch_data.shape[0]
             n_samples += batch_data.shape[0]
         mean_loss = total / max(n_samples, 1)
-        tqdm.write(f"Epoch {epoch},\tMSE = {mean_loss}")
-        return mean_loss, optimizer.param_groups[0]["lr"]
+        return mean_loss
 
-    def eval_step(self, epoch, data, optimizer, scheduler, feats):
+    def eval_step(self, data, feats):
         l = nn.MSELoss(reduction="none")
         y_pred = self(data)
         loss = l(y_pred, data)

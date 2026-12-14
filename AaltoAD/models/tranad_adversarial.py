@@ -51,6 +51,7 @@ class TranAD_Adversarial(TranADBase, BaseModel):
         self.transformer_encoder = self.transformer_encoder.double()
         self.transformer_decoder = self.transformer_decoder.double()
         self.fcn = self.fcn.double()
+        self.build_optimizer()
 
     def encode_decode(self, src, c, tgt):
         src = torch.cat((src, c), dim=2)
