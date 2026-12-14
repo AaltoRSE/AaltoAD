@@ -1,6 +1,6 @@
 {
     "name": "ELEC",
-    "interval": 60,
+    "interval": 10,
     "group_by_count_limit": 15,
     "features": [
         {
