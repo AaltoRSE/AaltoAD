@@ -38,17 +38,18 @@ def _smooth_scores(sc, window):
         window: Rolling-mean window in steps; 1 leaves the scores unchanged.
 
     Returns:
-        The smoothed scores dict, or None when the calibration or test series
-        is shorter than the window.
+        The smoothed scores dict, or None when the test series, or a
+        non-empty calibration series, is shorter than the window. An empty
+        calibration series (no calibration data) stays empty.
     """
     if window <= 1:
         return sc
-    if len(sc["calib"]) < window or len(sc["test"]) < window:
+    if 0 < len(sc["calib"]) < window or len(sc["test"]) < window:
         return None
     start, end = (window - 1) // 2, len(sc["test"]) - window // 2
     timestamps = sc["timestamps"]
     return {
-        "calib": _rolling_mean(sc["calib"], window),
+        "calib": _rolling_mean(sc["calib"], window) if len(sc["calib"]) else sc["calib"],
         "test": _rolling_mean(sc["test"], window),
         "labels": np.lib.stride_tricks.sliding_window_view(sc["labels"], window).max(
             axis=1
@@ -62,8 +63,9 @@ def load_model_runs(dataset, results_folder="results", smooth_window=1):
 
     Each result dict gets ``_source_path`` (its JSON file) and ``_scores``:
     the dict returned by `scores.load_run_scores`, with the prediction errors
-    smoothed when `smooth_window` is above 1, or None when the run's score
-    CSVs are missing or unreadable, or a series is shorter than the window
+    smoothed when `smooth_window` is above 1, or None when the run's labels
+    CSV is missing, a score CSV is unreadable, or a series is shorter than
+    the window
     (printed as one warning per model).
     The metric blocks in the JSON (`fit.METHOD_BLOCKS`) are removed, since
     the report calculates them.

@@ -18,7 +18,10 @@ def generate_report(args, results_folder="results"):
     where the per-run result JSONs live.
 
     `args.dataset` is the name of one dataset; files are saved in
-    reports/{dataset}/. `args.plot_models` is how many models the
+    reports/{dataset}/. When no run of the dataset has calibration data, there
+    are no thresholds and the report is only the prediction-error plots (see
+    `_generate_loss_report`); otherwise runs without calibration data are left
+    out. `args.plot_models` is how many models the
     prediction-error overlay shows; the models are the best `args.plot_models`
     by `args.selection_metric` — unless a hand-picked
     ``reports/<dataset>/model-order.json`` exists (a JSON array of model
@@ -56,6 +59,12 @@ def generate_report(args, results_folder="results"):
     )
     if not by_model:
         return
+    # No calibration data means no thresholds: only the losses are plotted.
+    if not any(_has_calibration(r) for runs in by_model.values() for r in runs):
+        _generate_loss_report(
+            dataset, by_model, n_plot_models, downsample_mode, downsample_window
+        )
+        return
 
     selected = {}
     for model, runs in by_model.items():
@@ -63,7 +72,9 @@ def generate_report(args, results_folder="results"):
             dataset, model, runs, selection_metric, threshold_method, conformal_q
         )
         if best is None:
-            print(f"No run of {model} has score CSVs; leaving it out of the report.")
+            print(
+                f"No run of {model} has test and calibration scores; leaving it out of the report."
+            )
             continue
         _fit(dataset, model, best, conformal_q, fit.METHOD_BLOCKS)
         selected[model] = [best]
@@ -91,6 +102,66 @@ def generate_report(args, results_folder="results"):
     )
 
 
+def _has_calibration(run):
+    """True when `run` has loaded scores that include calibration prediction errors."""
+    return run.get("_scores") is not None and len(run["_scores"]["calib"]) > 0
+
+
+def _generate_loss_report(
+    dataset, by_model, n_plot_models, downsample_mode, downsample_window
+):
+    """Write the report of a dataset without calibration data: loss plots only.
+
+    Without calibration data there are no thresholds, so there are no tables
+    or metrics: the overlay (``prediction_errors.png``), one plot per model and
+    their grid show the raw test prediction errors, with any anomaly labels
+    shaded. Each model's first run with scores is used (a warning names the
+    model when it has several); a hand-picked ``model-order.json`` still
+    selects and orders the overlay's models, otherwise every model is shown.
+    """
+    selected = {}
+    for model in sorted(by_model):
+        runs = sorted(
+            (r for r in by_model[model] if r.get("_scores") is not None),
+            key=lambda r: r["_source_path"],
+        )
+        if not runs:
+            print(f"No run of {model} has test scores; leaving it out of the report.")
+            continue
+        if len(runs) > 1:
+            print(
+                f"Warning: {model} has {len(runs)} runs; plotting only "
+                f"{os.path.basename(runs[0]['_source_path'])}."
+            )
+        selected[model] = runs[:1]
+    if not selected:
+        return
+    dataset_dir = os.path.join("reports", dataset)
+    plots_dir = os.path.join(dataset_dir, "plots")
+    os.makedirs(dataset_dir, exist_ok=True)
+    plot.generate_prediction_error_plot(
+        dataset,
+        None,
+        selected,
+        os.path.join(dataset_dir, "prediction_errors.png"),
+        models=plot.plot_model_selection(dataset, selected),
+        n_models=n_plot_models,
+        threshold_method=None,
+        downsample_mode=downsample_mode,
+        downsample_window=downsample_window,
+    )
+    plot.generate_model_plots(
+        dataset,
+        None,
+        selected,
+        plots_dir,
+        threshold_method=None,
+        downsample_mode=downsample_mode,
+        downsample_window=downsample_window,
+    )
+    plot.generate_model_grid(plots_dir, list(selected))
+
+
 def _fit(dataset, model, run, conformal_q, methods):
     """Calculate the `methods` blocks of `run` from its ``_scores`` and attach them."""
     constants.initialize(dataset, model)
@@ -106,13 +177,14 @@ def _fit(dataset, model, run, conformal_q, methods):
 def _select_run(dataset, model, runs, selection_metric, threshold_method, conformal_q):
     """Return the best of `model`'s `runs` by `selection_metric`, or None.
 
-    Only runs with scores (``_scores``) are candidates. A selection metric
+    Only runs with scores (``_scores``) that include calibration scores are
+    candidates. A selection metric
     made of top-level values such as ``calibration_loss`` needs no
     thresholds; otherwise the `threshold_method` block is calculated for
     every candidate before ranking. The scores of the other runs are dropped
     (``_scores`` set to None), since nothing after the selection uses them.
     """
-    candidates = [r for r in runs if r.get("_scores") is not None]
+    candidates = [r for r in runs if _has_calibration(r)]
     if not candidates:
         return None
     if not all(name in metrics.TOP_LEVEL_METRICS for name in selection_metric):

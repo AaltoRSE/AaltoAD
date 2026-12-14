@@ -1,5 +1,7 @@
 """Load per-run calibration/test scores and labels from a result's sidecar CSVs."""
 
+import os
+
 import pandas as pd
 
 
@@ -15,9 +17,12 @@ def load_run_scores(result):
         A dict with float numpy arrays ``calib`` (calibration prediction
         errors), ``test`` (test prediction errors) and ``labels`` (test ground
         truth), and ``timestamps``: the test ``timestamp`` column as a numpy
-        array, or None when the CSV has none. Returns None if the source path
-        is missing, either CSV cannot be read, or a required column is absent.
-        The calibration CSV may have a different row count than the test CSV.
+        array, or None when the CSV has none. ``calib`` is empty when the
+        calibration CSV does not exist (the run had no calibration data).
+        Returns None if the source path is missing, the labels CSV cannot be
+        read, the calibration CSV exists but cannot be read, or a required
+        column is absent. The calibration CSV may have a different row count
+        than the test CSV.
     """
     src = result.get("_source_path")
     if not src:
@@ -26,7 +31,11 @@ def load_run_scores(result):
     calib_path = src.replace("_results.json", "_calib_scores.csv")
     try:
         labels_df = pd.read_csv(labels_path)
-        calib_df = pd.read_csv(calib_path)
+        calib_df = (
+            pd.read_csv(calib_path)
+            if os.path.exists(calib_path)
+            else pd.DataFrame({"prediction_error": []})
+        )
     except (OSError, ValueError):
         return None
     if (

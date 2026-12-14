@@ -181,7 +181,7 @@ def test_load_model_runs_attaches_scores_and_drops_file_blocks(tmp_path, synthet
 
 def test_load_model_runs_keeps_a_run_without_scores(tmp_path, synthetic_dataset):
     synthetic_dataset("ds_a", seed=1)
-    os.remove(str(tmp_path / "ds_a" / "M_exp1.0_calib_scores.csv"))
+    os.remove(str(tmp_path / "ds_a" / "M_exp1.0_labels.csv"))
 
     runs = load_results.load_model_runs("ds_a", results_folder=str(tmp_path))["M"]
 

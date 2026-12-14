@@ -52,19 +52,21 @@ DOWNSAMPLERS = {
 }
 
 
-def _downsample(series, mode=DOWNSAMPLE, window=None):
+def _downsample(series, mode=DOWNSAMPLE, window=None, clip=True):
     """Reduce a plotted series, returning ``(low, high)``; `low` is None for a plain line.
 
     `mode` is one of `DOWNSAMPLERS` or "range" (see
-    `AaltoAD.report_figures.downsample`). Clipping happens here too, so every
-    plot is drawn on the same scale.
+    `AaltoAD.report_figures.downsample`). With `clip`, values are also clipped
+    to `PLOT_VALUE_CLIP`, so every threshold-scaled plot is drawn on the same
+    scale; raw prediction errors are not clipped.
     """
     window = DOWNSAMPLE_WINDOWS.get(mode, 10) if window is None else window
+    finish = _clip_for_plot if clip else (lambda values: values)
     if mode == "range":
         low, high = downsample.min_max_in_window(series, window)
-        return _clip_for_plot(low), _clip_for_plot(high)
+        return finish(low), finish(high)
     reduce = DOWNSAMPLERS.get(mode, downsample.max_in_window)
-    return None, _clip_for_plot(reduce(series, window))
+    return None, finish(reduce(series, window))
 
 
 # Methods a per-model plot draws a reference line for, when the result has them.
@@ -143,6 +145,13 @@ def _window_anomalies(ground_truth, mode=DOWNSAMPLE, window=None):
     return ground_truth.groupby(starts).transform("max")
 
 
+def _y_label(threshold_method):
+    """Y-axis label: errors scaled by the `threshold_method` threshold, or raw when None."""
+    if threshold_method is None:
+        return "prediction error"
+    return f"prediction error / {threshold_method} threshold"
+
+
 def _clip_for_plot(values):
     """Clip threshold-scaled values to `PLOT_VALUE_CLIP` so every plot shares one y scale."""
     return values.clip(upper=PLOT_VALUE_CLIP)
@@ -162,6 +171,11 @@ def generate_prediction_error_plot(
 ):
     """Overlay each model's best-result prediction_error for a dataset.
 
+    With `threshold_method` None (a dataset without calibration data, so
+    without thresholds) each model's first run is plotted as raw prediction
+    errors, unclipped and without a threshold line, and every model is shown
+    unless `models` is given.
+
     `models`, when given, fixes which models are plotted (and their order)
     instead of the top `n_models` by `model_order`; a hand-picked
     ``model-order.json`` is passed that way (see `plot_model_selection`).
@@ -177,17 +191,21 @@ def generate_prediction_error_plot(
     series are downsampled to every 10th time step before plotting. The
     figure is saved as a PNG at ``output_path``.
     """
-    model_order = cli.metric_list(selection_metric if model_order is None else model_order)
+    scaled = threshold_method is not None
+    if scaled:
+        model_order = cli.metric_list(
+            selection_metric if model_order is None else model_order
+        )
     series = {}
     ground_truth = None
     best_by_model = {}
     for model, results in by_model.items():
-        best = metrics.best_result(results, selection_metric)
+        best = metrics.best_result(results, selection_metric) if scaled else results[0]
         if not best or best.get("_scores") is None:
             continue
         sc = best["_scores"]
         # Scale by the report's threshold, so it maps to 1 for every model.
-        threshold = _plot_threshold(best, threshold_method)
+        threshold = _plot_threshold(best, threshold_method) if scaled else 1.0
         if not threshold:
             print(
                 f"No usable {threshold_method} threshold for {model}; skipping in plot."
@@ -208,7 +226,7 @@ def generate_prediction_error_plot(
     # stays readable.
     if models is not None:
         series = {m: series[m] for m in models if m in series}
-    elif len(series) > n_models:
+    elif scaled and len(series) > n_models:
         keep = sorted(
             series,
             key=lambda m: metrics.rank_key(
@@ -221,17 +239,20 @@ def generate_prediction_error_plot(
     # unsorted; sort it or the lines wrap back to the start.
     combined = pd.concat(series, axis=1).sort_index()
 
-    low, combined = _downsample(combined, downsample_mode, downsample_window)
+    low, combined = _downsample(
+        combined, downsample_mode, downsample_window, clip=scaled
+    )
 
     fig, ax = style.new_figure()
     if low is None:
         style.plot_series(ax, combined)
     else:
         style.plot_bands(ax, low, combined)
-    ax.set_ylim(0, PLOT_Y_TOP)
-    # Every series is scaled by its own threshold, so one line at 1 is the
-    # threshold for all models.
-    style.draw_threshold_line(ax, 1.0, f"{threshold_method} threshold")
+    if scaled:
+        ax.set_ylim(0, PLOT_Y_TOP)
+        # Every series is scaled by its own threshold, so one line at 1 is the
+        # threshold for all models.
+        style.draw_threshold_line(ax, 1.0, f"{threshold_method} threshold")
     if ground_truth is not None:
         style.shade_anomalies(
             ax, _window_anomalies(ground_truth, downsample_mode, downsample_window)
@@ -242,7 +263,7 @@ def generate_prediction_error_plot(
         ax.set_xlabel("test segment")
     else:
         ax.set_xlabel("time step")
-    ax.set_ylabel(f"prediction error / {threshold_method} threshold")
+    ax.set_ylabel(_y_label(threshold_method))
     style.legend_below(ax)
     style.save_png(fig, output_path)
 
@@ -263,12 +284,16 @@ def generate_model_plots(
     `load_results.load_model_runs`; downsampled to every 10th time step)
     against the POT and oracle thresholds (scaled by the metric's own
     threshold) with ground-truth anomaly regions shaded.
+    With `threshold_method` None (no calibration data, so no thresholds) the
+    first run of each model is plotted as raw test prediction errors,
+    unclipped and without threshold lines.
     Each model is written to ``output_dir`` (typically
     ``reports/<dataset>/plots/``) as a PNG.
     """
     os.makedirs(output_dir, exist_ok=True)
+    scaled = threshold_method is not None
     for model, results in by_model.items():
-        best = metrics.best_result(results, selection_metric)
+        best = metrics.best_result(results, selection_metric) if scaled else results[0]
         if not best:
             continue
         sc = best.get("_scores")
@@ -276,8 +301,8 @@ def generate_model_plots(
             print(f"No scores for {model} best result; skipping plot.")
             continue
 
-        reference = _thresholds(best)
-        threshold = _plot_threshold(best, threshold_method)
+        reference = _thresholds(best) if scaled else {}
+        threshold = _plot_threshold(best, threshold_method) if scaled else 1.0
         if not threshold:
             print(f"No usable {threshold_method} threshold for {model}; skipping plot.")
             continue
@@ -292,7 +317,9 @@ def generate_model_plots(
                 [pd.Series(sc["calib"] / threshold, index=range(-n_calib, 0)), series]
             )
 
-        low, series = _downsample(series, downsample_mode, downsample_window)
+        low, series = _downsample(
+            series, downsample_mode, downsample_window, clip=scaled
+        )
         series = series.rename("prediction_error")
 
         fig, ax = style.new_figure()
@@ -300,7 +327,8 @@ def generate_model_plots(
             style.plot_series(ax, series)
         else:
             style.plot_bands(ax, low.rename("prediction_error"), series)
-        ax.set_ylim(0, PLOT_Y_TOP)
+        if scaled:
+            ax.set_ylim(0, PLOT_Y_TOP)
         # Every method the result carries is drawn for comparison; the one the
         # report is generated for is the red line the series is scaled by.
         for name, value in reference.items():
@@ -312,7 +340,7 @@ def generate_model_plots(
         if n_calib:
             style.mark_calibration_end(ax)
         ax.set_xlabel("time step")
-        ax.set_ylabel(f"prediction error / {threshold_method} threshold")
+        ax.set_ylabel(_y_label(threshold_method))
         ax.set_title(f"{model} — {dataset}")
         style.legend_below(ax)
         out_path = os.path.join(output_dir, f"{model}.png")

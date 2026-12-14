@@ -266,3 +266,37 @@ def test_model_grid_shrinks_each_plot_and_skips_missing_ones(tmp_path):
         assert grid.getpixel((50, 25)) == (255, 0, 0)
         # Right of C, in the second row, is the white background.
         assert grid.getpixel((150, 100)) == (255, 255, 255)
+
+
+# ---------------------------------------------------------------------------
+# datasets without calibration data: loss plots only
+# ---------------------------------------------------------------------------
+
+def test_missing_calibration_csv_loads_as_empty_calibration(synthetic_dataset):
+    from AaltoAD.thresholds import scores
+
+    result, test_scores, _, _ = synthetic_dataset("ds_a", seed=1)
+    calib_csv = result["_source_path"].replace("_results.json", "_calib_scores.csv")
+    import os
+    os.remove(calib_csv)
+    sc = scores.load_run_scores(result)
+    assert len(sc["calib"]) == 0
+    assert list(sc["test"]) == pytest.approx(list(test_scores))
+
+
+def test_report_without_calibration_writes_only_loss_plots(tmp_path, synthetic_dataset, monkeypatch):
+    from AaltoAD.parser import parser
+
+    for seed, suffix in ((1, "M_exp1.0"), (2, "M_exp1.1")):
+        result, _, _, _ = synthetic_dataset("ds_a", seed=seed, hp_suffix=suffix)
+        (tmp_path / "ds_a" / f"{suffix}_calib_scores.csv").unlink()
+    monkeypatch.chdir(tmp_path)
+    args = parser.parse_args(["--report", "--dataset", "ds_a"])
+
+    report.generate_report(args, results_folder=str(tmp_path))
+
+    out = tmp_path / "reports" / "ds_a"
+    assert (out / "prediction_errors.png").exists()
+    assert (out / "plots" / "M.png").exists()
+    assert not (out / "summary.csv").exists()
+    assert not (out / "report.html").exists()
