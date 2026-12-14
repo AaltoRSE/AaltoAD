@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 
 import numpy as np
+import pandas as pd
 import pytest
 
 from AaltoAD.preprocessing.utils import normalize
@@ -270,3 +271,46 @@ def test_nettraffic_column_map_missing_column_raises(tmp_path):
     _write_nettraffic_csv(csv)
     with pytest.raises(ValueError, match="not_a_column"):
         _load_and_prepare(str(csv), interval=10, columns={"timestamp": "not_a_column"})
+
+
+# ---------------------------------------------------------------------------
+# nettraffic missing-value handling
+# ---------------------------------------------------------------------------
+
+def _temperature_segment():
+    """A 5-interval segment with temperature measured only in intervals 1 and 3."""
+    df = pd.DataFrame({
+        "interval": [0, 1, 2, 3],
+        "src_ip_grouped": ["a", "a", "a", "a"],
+        "temperature": [np.nan, 20.0, np.nan, 22.0],
+    })
+    return {"start": 0, "duration": 5, "df": df}
+
+
+def _temperature_feature(**extra):
+    return {"name": "temp", "column": "temperature", "aggregation": "mean",
+            "group_by": "src_ip", **extra}
+
+
+def test_nettraffic_missing_default_is_zero():
+    from AaltoAD.preprocessing.nettraffic import _aggregate_segment
+    table = _aggregate_segment(_temperature_segment(), [_temperature_feature()],
+                               ["a_temp", "other_temp"], interval=1)
+    assert table["a_temp"].tolist() == [0, 20, 0, 22, 0]
+
+
+def test_nettraffic_missing_previous_keeps_last_value():
+    from AaltoAD.preprocessing.nettraffic import _aggregate_segment
+    table = _aggregate_segment(_temperature_segment(),
+                               [_temperature_feature(missing="previous")],
+                               ["a_temp", "other_temp"], interval=1)
+    assert table["a_temp"].tolist() == [20, 20, 20, 22, 22]
+    assert table["other_temp"].tolist() == [0] * 5
+
+
+def test_nettraffic_missing_unknown_raises():
+    from AaltoAD.preprocessing.nettraffic import _aggregate_segment
+    with pytest.raises(ValueError, match="missing"):
+        _aggregate_segment(_temperature_segment(),
+                           [_temperature_feature(missing="interpolate")],
+                           ["a_temp"], interval=1)
