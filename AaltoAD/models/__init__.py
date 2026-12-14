@@ -13,6 +13,7 @@ from .mscred import MSCRED
 from .mtad_gat import MTAD_GAT
 from .omni_anomaly import OmniAnomaly
 from .stagnn import STAGNN
+from .svm import SVM
 from .tranad import TranAD
 from .tranad_adversarial import TranAD_Adversarial
 from .tranad_base import TranADBase
@@ -45,4 +46,5 @@ __all__ = [
     "TranAD_SelfConditioning",
     "TranAD",
     "STAGNN",
+    "SVM",
 ]
